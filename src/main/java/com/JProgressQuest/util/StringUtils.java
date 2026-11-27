@@ -384,30 +384,26 @@ public final class StringUtils {
         if (input == null) {
             return "";
         }
-        
-        // Map des conversions - utilisation d'un record (Java 14+) serait aussi possible
+
+        // Map des conversions vers des triplets ADN (Codons)
         Map<Character, String> dnaCode = Map.ofEntries(
-            entry('0', "AT"), entry('1', "AG"), entry('2', "AC"), entry('3', "TA"), entry('4', "TG"),
-            entry('5', "TC"), entry('6', "GA"), entry('7', "GT"), entry('8', "GC"), entry('9', "CA"),
-            entry(',', "CT"), entry('.', "CG")
+            entry('0', "ATG"), entry('1', "TAC"), entry('2', "CGT"), entry('3', "GAA"),
+            entry('4', "TGC"), entry('5', "CTA"), entry('6', "GGT"), entry('7', "AGA"),
+            entry('8', "TTC"), entry('9', "CCG"), entry(',', "GAC"), entry('.', "TTA"),
+            entry('[', "CAT"), entry(']', "GTC"), entry(' ', "GGG"), entry('-', "AAA")
         );
-        
+
         StringBuilder result = new StringBuilder();
-        
+
         for (int i = 0; i < input.length(); i++) {
             char c = input.charAt(i);
             String code = dnaCode.get(c);
-            
+
             if (code != null) {
-                result.append(code);
-                
-                // Ajout d'un espace tous les 4 groupes (8 caractères)
-                if (i > 0 && (i % 4) == 0) {
-                    result.append(" ");
-                }
+                result.append(code).append(" ");
             }
         }
-        
+
         return result.toString();
     }
     

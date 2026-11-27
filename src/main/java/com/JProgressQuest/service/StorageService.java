@@ -499,6 +499,10 @@ public class StorageService {
      * Crée un résumé de partie pour le roster
      */
     private GameSummary createGameSummary(Game game) {
+        boolean isOnline = game.isOnline();
+        String realm = (isOnline && game.getOnlineInfo() != null && game.getOnlineInfo().getRealm() != null)
+                ? game.getOnlineInfo().getRealm() : "";
+        String motto = game.getMotto() != null ? game.getMotto() : "";
         return new GameSummary(
             (String) game.getTrait("Name"),
             (String) game.getTrait("Race"),
@@ -507,7 +511,10 @@ public class StorageService {
             game.getCurrentAct(),
             game.getSaveTimestamp(),
             game.getBestEquipment(),
-            game.getBestSpell()
+            game.getBestSpell(),
+            isOnline,
+            realm,
+            motto
         );
     }
     
@@ -538,8 +545,16 @@ public class StorageService {
         int act,
         long lastSaved,
         String bestEquipment,
-        String bestSpell
+        String bestSpell,
+        boolean online,
+        String realm,
+        String motto
     ) {
+        // Constructeur de compatibilité pour les anciennes sauvegardes (8 champs)
+        public GameSummary(String name, String race, String characterClass, int level, int act, long lastSaved, String bestEquipment, String bestSpell) {
+            this(name, race, characterClass, level, act, lastSaved, bestEquipment, bestSpell, false, "", "");
+        }
+
         // Méthodes utilitaires dans le record
         public String getFormattedLastSaved() {
             return java.time.Instant.ofEpochMilli(lastSaved)
@@ -549,7 +564,11 @@ public class StorageService {
         }
         
         public String getDisplayName() {
-            return String.format("%s (Level %d %s %s)", name, level, race, characterClass);
+            String base = String.format("%s (Level %d %s %s)", name, level, race, characterClass);
+            if (online && realm != null && !realm.isEmpty()) {
+                base += " [" + realm + "]";
+            }
+            return base;
         }
         
         public boolean isRecentlySaved() {

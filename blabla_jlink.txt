@@ -1,0 +1,19 @@
+### Comment cela fonctionne pour différentes plateformes :
+
+Le `javafx-maven-plugin` utilise les profils Maven que vous avez déjà définis dans votre `pom.xml`.
+Lorsque vous exécutez `mvn clean javafx:jlink` :
+
+*   **Sur Windows** : Le profil `windows` est activé, incluant `javafx-graphics` avec le classifieur `win`.
+L'image `jlink` générée contiendra les bibliothèques natives JavaFX pour Windows.
+*   **Sur macOS** : Le profil `mac` est activé, incluant `javafx-graphics` avec le classifieur `mac`.
+L'image `jlink` générée contiendra les bibliothèques natives JavaFX pour macOS.
+*   **Sur Linux (amd64)** : Le profil `linux-amd64` est activé, incluant `javafx-graphics` avec le classifieur `linux`.
+L'image `jlink` générée contiendra les bibliothèques natives JavaFX pour Linux x64.
+*   **Sur Linux (aarch64)** : Le profil `linux-aarch64` est activé, incluant `javafx-graphics` avec le classifieur `linux-aarch64`.
+L'image `jlink` générée contiendra les bibliothèques natives JavaFX pour Linux ARM64.
+
+**Important** : Pour obtenir une image `jlink` pour une plateforme spécifique,
+vous devez exécuter la commande `mvn clean javafx:jlink` sur cette plateforme cible.
+La compilation croisée d'images `jlink` pour des systèmes d'exploitation différents est possible
+mais plus complexe et nécessite des outils supplémentaires (comme des JDKs multi-plateformes ou des environnements de conteneurisation).
+

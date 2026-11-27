@@ -22,7 +22,9 @@
     <HBox spacing="15" alignment="CENTER">
         <Button fx:id="playButton" text="Jouer" onAction="#handlePlay" prefWidth="100" 
                 style="-fx-background-color: #4CAF50; -fx-text-fill: white;"/>
-        <Button text="Nouveau" onAction="#handleNewGame" prefWidth="100"/>
+        <Button text="Nouveau Personnage" onAction="#handleNewGame" prefWidth="100"/>
+        <Button fx:id="viewOnlineButton" text="Fiche En Ligne" onAction="#handleViewOnline" prefWidth="120" 
+                style="-fx-text-fill: #5dade2;"/>
         <Button text="Importer JSON" onAction="#handleImport" prefWidth="120"/>
         <Button text="Importer PQW" onAction="#handleImportPqw" prefWidth="120"/>
         <Button fx:id="deleteButton" text="Supprimer" onAction="#handleDelete" prefWidth="100" 

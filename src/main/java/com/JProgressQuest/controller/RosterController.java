@@ -10,6 +10,7 @@ import javafx.fxml.FXMLLoader;
 import javafx.fxml.Initializable;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
+import javafx.stage.Modality;
 import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import org.slf4j.Logger;
@@ -31,15 +32,22 @@ public class RosterController implements Initializable {
     
     private final GameService gameService;
     private final StorageService storageService;
+    private final com.JProgressQuest.service.OnlineService onlineService;
     private Stage stage;
     
     @FXML private ListView<StorageService.GameSummary> characterListView;
     @FXML private Button playButton;
     @FXML private Button deleteButton;
+    @FXML private Button viewOnlineButton;
     
     public RosterController(GameService gameService, StorageService storageService) {
+        this(gameService, storageService, new com.JProgressQuest.service.OnlineService());
+    }
+
+    public RosterController(GameService gameService, StorageService storageService, com.JProgressQuest.service.OnlineService onlineService) {
         this.gameService = Objects.requireNonNull(gameService);
         this.storageService = Objects.requireNonNull(storageService);
+        this.onlineService = Objects.requireNonNull(onlineService);
     }
     
     public void setStage(Stage stage) {
@@ -54,6 +62,17 @@ public class RosterController implements Initializable {
         // Activation conditionnelle des boutons selon la sélection
         playButton.disableProperty().bind(characterListView.getSelectionModel().selectedItemProperty().isNull());
         deleteButton.disableProperty().bind(characterListView.getSelectionModel().selectedItemProperty().isNull());
+        if (viewOnlineButton != null) {
+            viewOnlineButton.disableProperty().bind(
+                javafx.beans.binding.Bindings.createBooleanBinding(
+                    () -> {
+                        StorageService.GameSummary sel = characterListView.getSelectionModel().getSelectedItem();
+                        return sel == null || !sel.online();
+                    },
+                    characterListView.getSelectionModel().selectedItemProperty()
+                )
+            );
+        }
     }
     
     private void setupListView() {
@@ -63,8 +82,18 @@ public class RosterController implements Initializable {
                 super.updateItem(item, empty);
                 if (empty || item == null) {
                     setText(null);
+                    setStyle("");
                 } else {
-                    setText(item.getDisplayName() + " - " + item.getFormattedLastSaved());
+                    String text = item.getDisplayName() + " - " + item.getFormattedLastSaved();
+                    if (item.motto() != null && !item.motto().isEmpty()) {
+                        text += " (\"" + item.motto() + "\")";
+                    }
+                    setText(text);
+                    if (item.online()) {
+                        setStyle("-fx-text-fill: #5dade2; -fx-font-weight: bold;");
+                    } else {
+                        setStyle("");
+                    }
                 }
             }
         });
@@ -94,15 +123,40 @@ public class RosterController implements Initializable {
     
     @FXML
     private void handleNewGame() {
-        TextInputDialog nameDialog = new TextInputDialog("Héros");
-        nameDialog.setTitle("Nouveau personnage");
-        nameDialog.setHeaderText("Commencer une nouvelle aventure");
-        nameDialog.setContentText("Nom du personnage:");
-        
-        nameDialog.showAndWait().ifPresent(name -> {
-            Game newGame = gameService.createNewCharacter(name, "Human", "Fighter");
-            switchToMainView(newGame);
-        });
+        try {
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/new-character-view.fxml"));
+            Stage dialogStage = new Stage();
+            dialogStage.setTitle("Nouveau Personnage");
+            dialogStage.initModality(Modality.WINDOW_MODAL);
+            dialogStage.initOwner(stage);
+            
+            Scene scene = new Scene(loader.load());
+            dialogStage.setScene(scene);
+
+            NewCharacterController controller = loader.getController();
+            controller.setGameService(gameService);
+            controller.setOnlineService(onlineService);
+            controller.setDialogStage(dialogStage);
+
+            dialogStage.showAndWait();
+
+            Game newGame = controller.getNewGame();
+            if (newGame != null) {
+                storageService.saveGame(newGame);
+                switchToMainView(newGame);
+            }
+        } catch (IOException e) {
+            logger.error("Erreur lors de l'ouverture de la création de personnage", e);
+            showAlert("Erreur", "Impossible d'ouvrir l'écran de création de personnage.");
+        }
+    }
+    
+    @FXML
+    private void handleViewOnline() {
+        StorageService.GameSummary selected = characterListView.getSelectionModel().getSelectedItem();
+        if (selected != null && selected.online()) {
+            onlineService.openCharacterPage(selected.name(), selected.realm(), null);
+        }
     }
     
     @FXML
@@ -155,7 +209,7 @@ public class RosterController implements Initializable {
         try {
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/main-view.fxml"));
             loader.setControllerFactory(type -> {
-                if (type == MainController.class) return new MainController(gameService, storageService);
+                if (type == MainController.class) return new MainController(gameService, storageService, onlineService);
                 return null;
             });
             
@@ -164,10 +218,12 @@ public class RosterController implements Initializable {
             controller.setStage(stage);
             controller.setCurrentGame(game);
             
+            // After setting the scene, activate keyboard shortcuts
             URL css = getClass().getResource("/css/application.css");
             if (css != null) scene.getStylesheets().add(css.toExternalForm());
             
             stage.setScene(scene);
+            controller.setupKeyboardShortcuts(); // Call this after scene is set
         } catch (IOException e) {
             logger.error("Erreur de transition vers le jeu", e);
         }

@@ -23,6 +23,38 @@ public class GameService {
     // Logger SLF4J (meilleure pratique que System.out.println)
     private static final Logger logger = LoggerFactory.getLogger(GameService.class);
     
+    // Listes des races et classes (issues de la version JS originale)
+    private static final List<String> AVAILABLE_RACES = List.of(
+        "Half-Orc", "Half-Man", "Half-Halfling", "Double-Hobbit", "Hob-Hobbit", 
+        "Low Elf", "High Elf", "Sea Elf", "Wood Elf", "Urban Elf", "Techno Elf", 
+        "Moon Elf", "Hollow Elf", "Hairy Gnome", "Gnome-Gnome", "Troll", 
+        "Ogre", "Kobold", "Siren", "Giant", "Gargoyle", "Magical Pony"
+    );
+
+    private static final List<String> AVAILABLE_CLASSES = List.of(
+        "Panda Barbarian", "Trans-Witch", "Hobo Wizard", "Bastard Lunatic", 
+        "Lowly Squire", "Double Oh Soul", "Dung Eater", "Suicide Boxer", 
+        "Glass Shoveler", "Cloud Gardener", "Bird-Watcher", "Exotic Dancer", 
+        "Monster Mapmaker", "Albino Sherlock", "Pentecostal", "Night Shifter", 
+        "Ur-Paladin", "Voodoo Princess", "Robot Monk", "Mu-Magician"
+    );
+
+    public List<String> getAvailableRaces() {
+        return AVAILABLE_RACES;
+    }
+
+    public List<String> getAvailableClasses() {
+        return AVAILABLE_CLASSES;
+    }
+
+    public String getRandomRace() {
+        return randomService.pick(AVAILABLE_RACES);
+    }
+
+    public String getRandomClass() {
+        return randomService.pick(AVAILABLE_CLASSES);
+    }
+
     private final RandomService randomService;
     private final NameGenerator nameGenerator;
     private final StorageService storageService;
@@ -112,7 +144,14 @@ public class GameService {
         
         // Génération des statistiques de base
         generateBaseStats(game);
+        game.updateBestStat();
         
+        // Génération de la séquence ADN (fidèle à l'original)
+        int[] dna = new int[8];
+        for (int i = 0; i < 8; i++) dna[i] = randomService.random(100);
+        // Note: Assurez-vous d'avoir un setter pour dnaSequence dans Game.java
+        game.setDnaSequence(dna);
+
         // Équipement de départ
         equipStartingGear(game);
         
@@ -157,7 +196,7 @@ public class GameService {
     /**
      * Lance 3d6 pour une statistique
      */
-    private int rollStat() {
+    public int rollStat() {
         return 3 + randomService.random(6) + randomService.random(6) + randomService.random(6);
     }
     
@@ -624,14 +663,15 @@ public class GameService {
                 // Stat aléatoire
                 String stat = randomService.pick(Constants.STATS);
                 currentGame.addToStat(stat, 1);
-                logger.debug("Stat améliorée {} à {}", stat, currentGame.getStat(stat));
+                logger.info("Stat améliorée {} à {}", stat, currentGame.getStat(stat));
             } else {
                 // Favorise la meilleure stat pour créer une spécialisation
                 String bestStat = findBestPrimaryStat();
                 currentGame.addToStat(bestStat, 1);
-                logger.debug("Stat améliorée {} à {}", bestStat, currentGame.getStat(bestStat));
+                logger.info("Stat améliorée {} à {}", bestStat, currentGame.getStat(bestStat));
             }
         }
+        currentGame.updateBestStat();
     }
     
     /**
@@ -683,7 +723,7 @@ public class GameService {
         
         // Génération d'une nouvelle quête
         String newQuest = generateQuest();
-        currentGame.getQuests().add(newQuest);
+        currentGame.addQuest(newQuest);
         currentGame.setBestQuest(newQuest);
         
         fireGameEvent(new Constants.GameEvent.QuestComplete(newQuest));
@@ -775,6 +815,7 @@ public class GameService {
             currentGame.equipItem("Weapon", equipment);
         }
         
+        fireGameEvent(new Constants.GameEvent.ActComplete(newAct));
         logger.info("Acte {} terminé!", newAct);
     }
     
@@ -825,12 +866,6 @@ public class GameService {
         String name = parts[0];
         int baseLevel = parts.length > 1 ? Integer.parseInt(parts[1]) : playerLevel;
         
-        // Modification selon le niveau
-        int levelDiff = playerLevel - baseLevel;
-        if (levelDiff != 0) {
-            name = (levelDiff > 0 ? "+" : "") + levelDiff + " " + name;
-        }
-        
         // Ajout possible d'enchantements
         if (randomService.odds(1, 3)) {
             // Choisir la bonne liste d'attributs (OFFENSE pour les armes, DEFENSE pour le reste).
@@ -846,6 +881,12 @@ public class GameService {
             }
         }
         
+        // Modification selon le niveau (doit être fait après les enchantements)
+        int levelDiff = playerLevel - baseLevel;
+        if (levelDiff != 0) {
+            name = (levelDiff > 0 ? "+" : "") + levelDiff + " " + name;
+        }
+
         return name;
     }
     
@@ -853,6 +894,10 @@ public class GameService {
      * Met à jour les barres de progression
      */
     private void updateProgressBars() {
+        // Mise à jour de la capacité maximale basée sur la force actuelle
+        int strength = currentGame.getStat("STR");
+        currentGame.getEncumbranceBar().setMax(10 + strength);
+
         // Mise à jour de l'encombrement basé sur l'inventaire
         int totalWeight = currentGame.getInventory().stream()
             .filter(item -> !item.name().equals("Gold"))
@@ -961,5 +1006,9 @@ public class GameService {
             scheduler.shutdownNow();
             Thread.currentThread().interrupt();
         }
+    }
+
+    public RandomService getRandomService() {
+        return randomService;
     }
 }

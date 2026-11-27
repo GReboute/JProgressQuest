@@ -1,6 +1,7 @@
 # JProgressQuest - Structure du projet Maven
 
 ## Structure des répertoires
+
 ```
 JProgressQuest/
 ├── pom.xml
@@ -57,6 +58,7 @@ JProgressQuest/
 7. **Utility classes** - Fonctions utilitaires converties du JS
 
 ## Technologies utilisées
+
 - **Java 17** - Version LTS avec nouvelles fonctionnalités
 - **JavaFX 17** - Interface utilisateur moderne
 - **Maven** - Gestion des dépendances et build
@@ -64,6 +66,7 @@ JProgressQuest/
 - **JUnit 5** - Tests unitaires
 
 ## Fonctionnalités à implémenter
+
 1. Génération de personnages aléatoires
 2. Système de progression automatique
 3. Gestion de l'équipement et inventaire

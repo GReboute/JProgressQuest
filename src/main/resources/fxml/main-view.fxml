@@ -21,6 +21,15 @@
             <Button fx:id="playPauseButton" mnemonicParsing="false" onAction="#handlePlayPauseAction" 
                     style="-fx-background-color: #27ae60; -fx-text-fill: white;" text="Play" />
             <Button fx:id="settingsButton" mnemonicParsing="false" onAction="#handleSettingsAction" text="Paramètres" />
+            <Separator fx:id="onlineSeparator" orientation="VERTICAL" />
+            <MenuButton fx:id="onlineMenuButton" mnemonicParsing="false" style="-fx-background-color: #2980b9; -fx-text-fill: white;" text="En ligne">
+               <items>
+                  <MenuItem mnemonicParsing="false" onAction="#handleBragAction" text="Brag / Hall of Fame (B)" />
+                  <MenuItem mnemonicParsing="false" onAction="#handleMottoAction" text="Changer Devise / Motto (M)" />
+                  <MenuItem mnemonicParsing="false" onAction="#handleGuildAction" text="Rejoindre Guilde (G)" />
+                  <MenuItem mnemonicParsing="false" onAction="#handleViewOnlinePage" text="Voir Fiche Web" />
+               </items>
+            </MenuButton>
          </children>
       </HBox>
       
@@ -33,7 +42,13 @@
                   <!-- Informations du personnage -->
                   <VBox spacing="5" style="-fx-background-color: white; -fx-padding: 10; -fx-border-color: #bdc3c7;">
                      <children>
-                        <Label style="-fx-font-weight: bold; -fx-font-size: 14px;" text="Feuille de Personnage" />
+                        <HBox alignment="CENTER_LEFT" spacing="5">
+                           <children>
+                              <Label style="-fx-font-weight: bold; -fx-font-size: 14px;" text="Feuille de Personnage" />
+                              <Region HBox.hgrow="ALWAYS" />
+                              <Label fx:id="onlineStatusBadge" text="[Alpaquil]" style="-fx-text-fill: #27ae60; -fx-font-weight: bold; -fx-font-size: 11px;" visible="false" />
+                           </children>
+                        </HBox>
                         <Separator />
                         
                         <!-- Traits -->

@@ -144,6 +144,9 @@ public class Game {
     @JsonProperty("questmonsterindex")
     private int questMonsterIndex = -1;
     
+    @JsonProperty("isonline")
+    private boolean isonline = false;
+    
     // Service non sérialisé pour la génération aléatoire
     @JsonIgnore
     private transient RandomService randomService;
@@ -223,6 +226,11 @@ public class Game {
         syncBar(questBar);
         syncBar(taskBar);
         syncBar(encumbranceBar);
+
+        // Initialisation de l'ADN si manquant (calculé à partir de l'état aléatoire)
+        if (this.dnaSequence == null || this.dnaSequence.length == 0) {
+            this.dnaSequence = (this.randomSeed != null) ? this.randomSeed.clone() : getRandomService().getState();
+        }
     }
 
     private void syncBar(ProgressBarState bar) {
@@ -370,6 +378,7 @@ public class Game {
             this.realm = realm;
             this.host = host;
             this.passkey = passkey;
+            this.setisonline();
         }
         
         // Getters et setters standards
@@ -379,6 +388,18 @@ public class Game {
         public void setHost(String host) { this.host = host; }
         public int getPasskey() { return passkey; }
         public void setPasskey(int passkey) { this.passkey = passkey; }
+        @Override
+        public void setisonline() {
+            this.isonline = true;
+        }        
+    }
+    
+    public boolean isOnline() {
+        return this.isonline;
+    }
+
+    public void setisonline() {
+        this.isonline = false;
     }
     
     // Méthodes utilitaires pour manipuler les données
@@ -495,6 +516,10 @@ public class Game {
      */
     public void addQuest(String quest) {
         quests.add(quest);
+        // On conserve jusqu'à 99 quêtes, en purgeant les plus anciennes au-delà de cette limite
+        while (quests.size() > 99) {
+            quests.remove(0);
+        }
     }
     
     /**
@@ -559,6 +584,27 @@ public class Game {
     public void saveRandomState() {
         if (randomService != null) {
             randomSeed = randomService.getState();
+        }
+    }
+
+    /**Idem pour l'ADN */
+    @JsonIgnore
+    public RandomService getRandomDna() {
+        if (randomService == null) {
+            randomService = new RandomService();
+            if (dnaSequence != null) {
+                randomService.setState(dnaSequence);
+            }
+        }
+        return randomService;
+    }
+
+    /**
+     * Sauvegarde l'état du générateur aléatoire
+     */
+    public void saveRandomDna() {
+        if (randomService != null) {
+            dnaSequence = randomService.getState();
         }
     }
 
@@ -639,6 +685,9 @@ public class Game {
     public List<SpellEntry> getSpells() { return spells; }
     public void setSpells(List<SpellEntry> spells) { this.spells = spells; }
     
+    public int[] getDnaSequence() { return dnaSequence; }
+    public void setDnaSequence(int[] dnaSequence) { this.dnaSequence = dnaSequence; }
+    
     // Getter pour la logique interne et l'UI, retourne la liste complète
     public List<String> getQuests() { return quests; }
     
@@ -650,13 +699,6 @@ public class Game {
     // Getter spécial utilisé par Jackson lors de la sérialisation (sauvegarde)
     @JsonGetter("Quests")
     private List<String> getQuestsForSave() {
-        /* Au cas ou ou voudrait limiter le nombre de quetes sauvegardées
-        mais comme c'est lié à l'acte, il ne faut pas faire ça
-        if (quests == null || quests.size() <= 10) {
-            return quests;
-        }
-        return new ArrayList<>(quests.subList(quests.size() - 10, quests.size()));
-        */
        return quests;
     }
     

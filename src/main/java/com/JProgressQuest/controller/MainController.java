@@ -3,6 +3,7 @@ package com.JProgressQuest.controller;
 import com.JProgressQuest.model.Constants;
 import com.JProgressQuest.model.Game;
 import com.JProgressQuest.service.GameService;
+import com.JProgressQuest.service.OnlineService;
 import com.JProgressQuest.service.StorageService;
 import com.JProgressQuest.util.StringUtils;
 import javafx.animation.KeyFrame;
@@ -22,6 +23,7 @@ import javafx.scene.control.*;
 import javafx.scene.control.cell.PropertyValueFactory;
 import javafx.scene.layout.GridPane;
 import javafx.stage.Stage;
+import javafx.stage.Modality;
 import javafx.stage.FileChooser;
 import javafx.util.Duration;
 import javafx.util.Pair;
@@ -109,6 +111,9 @@ public class MainController implements Initializable {
     @FXML private Button newGameButton;
     @FXML private Button rosterButton;
     @FXML private Button settingsButton;
+    @FXML private MenuButton onlineMenuButton;
+    @FXML private Separator onlineSeparator;
+    @FXML private Label onlineStatusBadge;
     
     // === FXML Injections - Status ===
     @FXML private Label currentTaskLabel;
@@ -131,13 +136,19 @@ public class MainController implements Initializable {
     
     // Jeu actuel
     private Game currentGame;
+    private final OnlineService onlineService;
     
     /**
      * Constructeur avec injection de dépendances
      */
     public MainController(GameService gameService, StorageService storageService) {
+        this(gameService, storageService, new OnlineService());
+    }
+
+    public MainController(GameService gameService, StorageService storageService, OnlineService onlineService) {
         this.gameService = Objects.requireNonNull(gameService);
         this.storageService = Objects.requireNonNull(storageService);
+        this.onlineService = Objects.requireNonNull(onlineService);
         
         // Configuration du listener d'événements de jeu
         this.gameService.setEventListener(this::handleGameEvent);
@@ -294,6 +305,15 @@ public class MainController implements Initializable {
         this.currentGame = game;
         updateUI();
         gameStatus.set("Prêt pour : " + game.getTrait("Name"));
+
+        if (stage != null) {
+            stage.setTitle("JProgressQuest - " + game.getDisplaySaveName());
+        }
+
+        // Si le personnage est en ligne et commence son aventure (elapsed == 0), envoi du trigger 's'
+        if (game.isOnline() && game.getElapsedTime() == 0) {
+            onlineService.brag(game, "s", false);
+        }
     }
     
     /**
@@ -308,6 +328,24 @@ public class MainController implements Initializable {
         characterClass.setText((String) currentGame.getTrait("Class"));
         characterLevel.setText(currentGame.getTrait("Level").toString());
         
+        // Mise à jour du statut en ligne
+        if (onlineStatusBadge != null) {
+            if (currentGame.isOnline() && currentGame.getOnlineInfo() != null) {
+                onlineStatusBadge.setText("[" + currentGame.getOnlineInfo().getRealm() + "]");
+                onlineStatusBadge.setVisible(true);
+            } else {
+                onlineStatusBadge.setVisible(false);
+            }
+        }
+        if (onlineMenuButton != null) {
+            onlineMenuButton.setVisible(currentGame.isOnline());
+            onlineMenuButton.setManaged(currentGame.isOnline());
+        }
+        if (onlineSeparator != null) {
+            onlineSeparator.setVisible(currentGame.isOnline());
+            onlineSeparator.setManaged(currentGame.isOnline());
+        }
+
         // Mise à jour des statistiques
         strStat.setText(String.valueOf(currentGame.getStat("STR")));
         conStat.setText(String.valueOf(currentGame.getStat("CON")));
@@ -508,8 +546,33 @@ public class MainController implements Initializable {
             gameRunning.set(false);
         }
         
-        // Affichage du dialogue de création de personnage
-        showCharacterCreationDialog().ifPresent(this::startNewGame);
+        try {
+            FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/new-character-view.fxml"));
+            Stage dialogStage = new Stage();
+            dialogStage.setTitle("Nouveau Personnage");
+            dialogStage.initModality(Modality.WINDOW_MODAL);
+            dialogStage.initOwner(stage);
+            
+            Scene scene = new Scene(loader.load());
+            dialogStage.setScene(scene);
+
+            NewCharacterController controller = loader.getController();
+            controller.setGameService(gameService);
+            controller.setOnlineService(onlineService);
+            controller.setDialogStage(dialogStage);
+
+            dialogStage.showAndWait();
+
+            Game newGame = controller.getNewGame();
+            if (newGame != null) {
+                storageService.saveGame(newGame);
+                setCurrentGame(newGame);
+                logger.info("Nouveau jeu démarré avec : {}", newGame.getTrait("Name"));
+            }
+        } catch (IOException e) {
+            logger.error("Erreur lors de l'ouverture de la création de personnage", e);
+            showErrorAlert("Erreur", "Impossible d'ouvrir l'écran de création de personnage.", e);
+        }
     }
 
     /**
@@ -618,7 +681,7 @@ public class MainController implements Initializable {
         try {
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/roster-view.fxml"));
             loader.setControllerFactory(type -> {
-                if (type == RosterController.class) return new RosterController(gameService, storageService);
+                if (type == RosterController.class) return new RosterController(gameService, storageService, onlineService);
                 return null;
             });
             
@@ -687,7 +750,15 @@ public class MainController implements Initializable {
             switch (event) {
                 case Constants.GameEvent.LevelUp levelUp -> {
                     gameStatus.set("Niveau " + levelUp.newLevel() + " atteint!");
-                    // Animation ou effet visuel possible ici
+                    if (currentGame != null && currentGame.isOnline()) {
+                        onlineService.brag(currentGame, "l", false);
+                    }
+                }
+                case Constants.GameEvent.ActComplete actComplete -> {
+                    gameStatus.set("Acte " + actComplete.newAct() + " terminé!");
+                    if (currentGame != null && currentGame.isOnline()) {
+                        onlineService.brag(currentGame, "a", false);
+                    }
                 }
                 case Constants.GameEvent.QuestComplete questComplete -> {
                     gameStatus.set("Quête terminée: " + questComplete.questName());
@@ -825,15 +896,12 @@ public class MainController implements Initializable {
     
     public void setStage(Stage stage) {
         this.stage = stage;
-        
-        // Configuration des raccourcis clavier
-        setupKeyboardShortcuts();
     }
     
     /**
      * Configuration des raccourcis clavier
      */
-    private void setupKeyboardShortcuts() {
+    public void setupKeyboardShortcuts() {
         if (stage != null && stage.getScene() != null) {
             stage.getScene().setOnKeyPressed(event -> {
                 switch (event.getCode()) {
@@ -861,11 +929,122 @@ public class MainController implements Initializable {
                             event.consume();
                         }
                     }
+                    case D -> {
+                        if (!event.isControlDown()) {
+                            showDnaPopup();
+                            event.consume();
+                        }
+                    }
+                    case B -> {
+                        if (currentGame != null && currentGame.isOnline()) {
+                            handleBragAction();
+                            event.consume();
+                        }
+                    }
+                    case M -> {
+                        if (currentGame != null && currentGame.isOnline()) {
+                            handleMottoAction();
+                            event.consume();
+                        }
+                    }
+                    case G -> {
+                        if (currentGame != null && currentGame.isOnline()) {
+                            handleGuildAction();
+                            event.consume();
+                        }
+                    }
                 }
             });
         }
     }
+
+    /**
+     * Action pour envoyer un rapport de vantardise (Brag) et ouvrir la fiche web.
+     */
+    @FXML
+    public void handleBragAction() {
+        if (currentGame == null || !currentGame.isOnline()) return;
+        onlineService.brag(currentGame, "b", true).thenAccept(result -> Platform.runLater(() -> {
+            if (result.reportMessage() != null) {
+                showInfoAlert("Message du serveur", result.reportMessage());
+            } else if (!result.success() && result.errorMessage() != null) {
+                showErrorAlert("Erreur en ligne", result.errorMessage(), null);
+            }
+        }));
+    }
+
+    /**
+     * Action pour définir ou modifier la devise (Motto) du héros.
+     */
+    @FXML
+    public void handleMottoAction() {
+        if (currentGame == null || !currentGame.isOnline()) return;
+        TextInputDialog dialog = new TextInputDialog(currentGame.getMotto() != null ? currentGame.getMotto() : "");
+        dialog.setTitle("Devise / Motto");
+        dialog.setHeaderText("Déclarez votre devise pour le Hall of Fame !");
+        dialog.setContentText("Votre devise :");
+
+        Optional<String> result = dialog.showAndWait();
+        result.ifPresent(motto -> {
+            currentGame.setMotto(motto);
+            try {
+                storageService.saveGame(currentGame);
+            } catch (IOException e) {
+                logger.error("Erreur lors de la sauvegarde de la devise", e);
+            }
+            onlineService.brag(currentGame, "m", true);
+        });
+    }
+
+    /**
+     * Action pour rejoindre ou changer de guilde.
+     */
+    @FXML
+    public void handleGuildAction() {
+        if (currentGame == null || !currentGame.isOnline()) return;
+        TextInputDialog dialog = new TextInputDialog(currentGame.getGuild() != null ? currentGame.getGuild() : "");
+        dialog.setTitle("Choisir une Guilde");
+        dialog.setHeaderText("Choisissez une guilde.\n\nAssurez-vous de bien comprendre les règles avant d'en rejoindre une (http://progressquest.com/guilds.php)");
+        dialog.setContentText("Nom de la guilde :");
+
+        Optional<String> result = dialog.showAndWait();
+        result.ifPresent(guild -> {
+            onlineService.guildify(currentGame, guild).thenAccept(res -> Platform.runLater(() -> {
+                if (res.message() != null && !res.message().isEmpty()) {
+                    showInfoAlert("Information de guilde", res.message());
+                } else if (!res.success() && res.errorMessage() != null) {
+                    showErrorAlert("Erreur de guilde", res.errorMessage(), null);
+                }
+            }));
+        });
+    }
+
+    /**
+     * Ouvre la fiche en ligne du personnage sur le site web.
+     */
+    @FXML
+    public void handleViewOnlinePage() {
+        if (currentGame == null || !currentGame.isOnline()) return;
+        onlineService.openCharacterPage(currentGame);
+    }
     
+    /**
+     * Affiche une popup avec la séquence ADN (triplets) du personnage.
+     */
+    private void showDnaPopup() {
+        if (currentGame == null) return;
+
+        String dnaRaw = java.util.Arrays.toString(currentGame.getDnaSequence());
+        String dnaString = StringUtils.toDna(dnaRaw);
+
+        Alert alert = new Alert(Alert.AlertType.INFORMATION);
+        alert.setTitle("Séquence Génétique");
+        alert.setHeaderText("Génome de " + currentGame.getTrait("Name"));
+        alert.setContentText("Voici la structure ADN unique de votre héros :\n\n" + dnaString);
+        
+        alert.showAndWait();
+    }
+
     /**
      * Nettoyage des ressources lors de la fermeture
      */

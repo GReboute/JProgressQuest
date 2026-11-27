@@ -10,6 +10,9 @@ public final class Constants {
     
     // Text Blocks (Java 15+) - Plus lisible que les concaténations de chaînes
     public static final String REV_STRING = "&rev=6";
+    public static final String DEFAULT_REALM = "Alpaquil";
+    public static final String DEFAULT_HOST = "http://progressquest.com/alpaquil.php?";
+    public static final List<String> REALMS = List.of("Alpaquil");
     
     // Traits de base du personnage
     public static final List<String> TRAITS = List.of("Name", "Race", "Class", "Level");
@@ -223,12 +226,13 @@ public final class Constants {
     
     // Sealed class (Java 17) pour les différents types d'événements de jeu
     public sealed interface GameEvent 
-        permits GameEvent.LevelUp, GameEvent.QuestComplete, GameEvent.ItemFound, GameEvent.EquipmentBought {
+        permits GameEvent.LevelUp, GameEvent.QuestComplete, GameEvent.ItemFound, GameEvent.EquipmentBought, GameEvent.ActComplete {
         
         record LevelUp(int newLevel) implements GameEvent {}
         record QuestComplete(String questName) implements GameEvent {}
         record ItemFound(String itemName) implements GameEvent {}
         record EquipmentBought(String itemName, int cost, String slot) implements GameEvent {}
+        record ActComplete(int newAct) implements GameEvent {}
     }
     
     // Enum moderne avec méthodes (amélioré depuis Java 5)

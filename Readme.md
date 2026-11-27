@@ -46,12 +46,23 @@ cd JProgressQuest
 # Compilation avec Maven
 mvn clean compile
 
-# Exécution de l'application
-mvn javafx:run
+# Création de l'image JLink (runtime personnalisé)
+mvn clean javafx:jlink
+
+# Création d'un installeur natif (après javafx:jlink)
+# Windows (nécessite WiX Toolset) :
+jpackage --type msi --runtime-image target/jlink/jprogressquest --module com.jprogressquest/com.JProgressQuest.JProgressQuestApplication --name JProgressQuest --app-version 1.0.2 --dest target/installer
+
+# macOS :
+jpackage --type dmg --runtime-image target/jlink/jprogressquest --module com.jprogressquest/com.JProgressQuest.JProgressQuestApplication --name JProgressQuest --app-version 1.0.2 --dest target/installer
+
+# Linux :
+jpackage --type deb --runtime-image target/jlink/jprogressquest --module com.jprogressquest/com.JProgressQuest.JProgressQuestApplication --name JProgressQuest --app-version 1.0.2 --dest target/installer
 
 # Ou création d'un JAR exécutable (pour votre architecture car inclu JavaFX)
-mvn clean package
-java -jar target/jprogressquest-1.0.0.jar
+mvn clean package -Djavafx.platform=$(uname -sm | tr '[:upper:]' '[:lower:]'  | tr ' ' '-')
+
+java -jar target/com.JProgressQuest-jprogressquest-1.0.1-linux-aarch64.jar
 ```
 
 ### Premier lancement
