@@ -126,17 +126,24 @@ public class StorageService {
         }
         
         // Sérialisation et sauvegarde
-        cacheLock.writeLock().lock();
-        try {
+        byte[] jsonData;
+        GameSummary summary;
+        synchronized (game) {
             // Purge le journal des événements avant la sauvegarde pour limiter la taille du fichier
             game.pruneLog(maxLogEntries);
+            game.saveRandomState();
             
             // Mise à jour des métadonnées
             game.setTime();
             
-            // Sauvegarde du fichier - Files.write() (Java 7+) plus moderne que FileWriter
-            byte[] jsonData = objectMapper.writeValueAsBytes(game);
-            Files.write(gameFile, jsonData, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+            jsonData = objectMapper.writeValueAsBytes(game);
+            summary = createGameSummary(game);
+        }
+        
+        cacheLock.writeLock().lock();
+        try {
+            // Sauvegarde du fichier avec troncature pour éviter les octets résiduels
+            Files.write(gameFile, jsonData, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
             
             // Mise à jour du cache
             if (enableCache) {
@@ -144,7 +151,7 @@ public class StorageService {
             }
             
             // Mise à jour du roster
-            updateRoster(characterName, createGameSummary(game));
+            updateRoster(characterName, summary);
             
             logger.info("Partie sauvegardée: {} ({} bytes) sur {}", characterName, jsonData.length, gameFile.toString());
             
@@ -481,7 +488,7 @@ public class StorageService {
      */
     private void saveRosterCache() throws IOException {
         byte[] jsonData = objectMapper.writeValueAsBytes(rosterCache);
-        Files.write(rosterFile, jsonData, StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        Files.write(rosterFile, jsonData, StandardOpenOption.CREATE, StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING);
         
         logger.info("Roster sauvegardé avec {} entrées", rosterCache.size());
     }
@@ -550,6 +557,11 @@ public class StorageService {
         String realm,
         String motto
     ) {
+        public GameSummary {
+            realm = realm != null ? realm : "";
+            motto = motto != null ? motto : "";
+        }
+
         // Constructeur de compatibilité pour les anciennes sauvegardes (8 champs)
         public GameSummary(String name, String race, String characterClass, int level, int act, long lastSaved, String bestEquipment, String bestSpell) {
             this(name, race, characterClass, level, act, lastSaved, bestEquipment, bestSpell, false, "", "");

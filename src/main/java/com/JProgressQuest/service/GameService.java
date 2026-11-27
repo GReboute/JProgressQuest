@@ -11,6 +11,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -59,13 +60,17 @@ public class GameService {
     private final NameGenerator nameGenerator;
     private final StorageService storageService;
     
-    // ScheduledExecutorService (Java 5+) pour la gestion des tâches temporisées
-    private final ScheduledExecutorService scheduler;
+    // ScheduledExecutorService dédié à ce jeu (créé à la demande pour que chaque personnage ait son propre thread)
+    private ScheduledExecutorService scheduler;
+    private ScheduledFuture<?> loopFuture;
+    private volatile String threadName;
     
     // État actuel du jeu
-    private Game currentGame;
-    private boolean gameRunning = false;
-    private GameSpeed currentGameSpeed = GameSpeed.NORMAL; // Vitesse par défaut
+    private volatile Game currentGame;
+    private volatile boolean gameRunning = false;
+    private volatile GameSpeed currentGameSpeed = GameSpeed.NORMAL; // Vitesse par défaut
+    private RandomService activeRandomService;
+    private NameGenerator activeNameGenerator;
     
     // Gestionnaire d'événements - Interface fonctionnelle (Java 8+)
     @FunctionalInterface
@@ -112,13 +117,8 @@ public class GameService {
         this.randomService = randomService;
         this.nameGenerator = nameGenerator;
         this.storageService = storageService;
-        
-        // ThreadPool avec un seul thread pour les tâches de jeu
-        this.scheduler = new ScheduledThreadPoolExecutor(1, r -> {
-            Thread t = new Thread(r, "GameService-Timer");
-            t.setDaemon(true); // Thread daemon pour ne pas bloquer l'arrêt de l'application
-            return t;
-        });
+        this.activeRandomService = randomService;
+        this.activeNameGenerator = nameGenerator;
     }
     
     /**
@@ -129,12 +129,13 @@ public class GameService {
     }
     
     /**
-     * Crée un nouveau personnage
+     * Crée un nouveau personnage en utilisant son propre générateur aléatoire isolé.
      */
     public Game createNewCharacter(String name, String race, String characterClass) {
         logger.info("Création d'un nouveau personnage: {}", name);
         
         Game game = new Game(name);
+        RandomService charRandom = game.getRandomService();
         
         // Configuration des traits de base
         game.setTrait("Name", name);
@@ -143,19 +144,19 @@ public class GameService {
         game.setTrait("Level", 1);
         
         // Génération des statistiques de base
-        generateBaseStats(game);
+        generateBaseStats(game, charRandom);
         game.updateBestStat();
         
         // Génération de la séquence ADN (fidèle à l'original)
         int[] dna = new int[8];
-        for (int i = 0; i < 8; i++) dna[i] = randomService.random(100);
-        // Note: Assurez-vous d'avoir un setter pour dnaSequence dans Game.java
+        for (int i = 0; i < 8; i++) dna[i] = charRandom.random(100);
         game.setDnaSequence(dna);
+        game.saveRandomState();
 
         // Équipement de départ
         equipStartingGear(game);
         
-        // Queue de tâches initiale - Text Block (Java 15+) pour plus de lisibilité
+        // Queue de tâches initiale
         var queue = game.getTaskQueue();
         queue.add("task|10000|Experiencing an enigmatic and foreboding night vision");
         queue.add("task|6000|Much is revealed about that wise old bastard you'd underestimated");
@@ -167,7 +168,7 @@ public class GameService {
         game.getTaskBar().reset(0);
 
         // Initialisation des barres de progression
-        initializeProgressBars(game);
+        initializeProgressBars(game, charRandom);
         
         return game;
     }
@@ -175,10 +176,10 @@ public class GameService {
     /**
      * Génère les statistiques de base du personnage
      */
-    private void generateBaseStats(Game game) {
+    private void generateBaseStats(Game game, RandomService charRandom) {
         // Génération des stats primaires avec 3d6 (comme dans D&D)
         Constants.PRIME_STATS.forEach(stat -> {
-            int value = rollStat();
+            int value = rollStat(charRandom);
             game.addToStat(stat, value - 10); // Base 10, ajout de la différence
         });
         
@@ -186,8 +187,8 @@ public class GameService {
         int constitution = game.getStat("CON");
         int intelligence = game.getStat("INT");
         
-        game.addToStat("HP Max", randomService.random(8) + constitution / 6);
-        game.addToStat("MP Max", randomService.random(8) + intelligence / 6);
+        game.addToStat("HP Max", charRandom.random(8) + constitution / 6);
+        game.addToStat("MP Max", charRandom.random(8) + intelligence / 6);
         
         logger.debug("Stats générées pour {}: STR={}, CON={}, etc.", 
                     game.getTrait("Name"), game.getStat("STR"), constitution);
@@ -197,7 +198,11 @@ public class GameService {
      * Lance 3d6 pour une statistique
      */
     public int rollStat() {
-        return 3 + randomService.random(6) + randomService.random(6) + randomService.random(6);
+        return rollStat(randomService);
+    }
+
+    private int rollStat(RandomService rng) {
+        return 3 + rng.random(6) + rng.random(6) + rng.random(6);
     }
     
     /**
@@ -214,12 +219,12 @@ public class GameService {
     /**
      * Initialise les barres de progression
      */
-    private void initializeProgressBars(Game game) {
+    private void initializeProgressBars(Game game, RandomService charRandom) {
         int level = (Integer) game.getTrait("Level");
         
         game.getExpBar().reset(calculateLevelUpTime(level));
         game.getPlotBar().reset(3600); // 1 heure pour l'acte
-        game.getQuestBar().reset(50 + randomService.random(100));
+        game.getQuestBar().reset(50 + charRandom.random(100));
         
         // Encumbrance basée sur la force
         int strength = game.getStat("STR");
@@ -234,39 +239,61 @@ public class GameService {
         return level * 1000;
     }
     
+    private synchronized void ensureSchedulerForGame(Game game) {
+        if (scheduler == null || scheduler.isShutdown()) {
+            String charName = game != null && game.getTrait("Name") != null
+                    ? String.valueOf(game.getTrait("Name"))
+                    : "Unknown";
+            String assignedThreadName = "GameThread-" + charName;
+            this.threadName = assignedThreadName;
+            this.scheduler = new ScheduledThreadPoolExecutor(1, r -> {
+                Thread t = new Thread(r, assignedThreadName);
+                t.setDaemon(true); // Thread daemon pour ne pas bloquer l'arrêt de l'application
+                return t;
+            });
+        }
+    }
+
     /**
-     * Démarre le jeu
+     * Démarre le jeu dans un thread dédié à ce personnage.
      */
-    public void startGame(Game game) {
+    public synchronized void startGame(Game game) {
+        Objects.requireNonNull(game, "Le jeu ne peut pas être null");
         if (gameRunning) {
-            logger.warn("Tentative de démarrage d'un jeu déjà en cours");
+            logger.warn("Tentative de démarrage d'un jeu déjà en cours ({})", game.getTrait("Name"));
             return;
         }
         
         this.currentGame = game;
+        this.activeRandomService = game.getRandomService();
+        this.activeNameGenerator = new NameGenerator(this.activeRandomService);
+        ensureSchedulerForGame(game);
         this.gameRunning = true;
         
-        logger.info("Démarrage du jeu pour {}", game.getTrait("Name"));
+        logger.info("Démarrage du jeu pour {} sur le thread {}", game.getTrait("Name"), threadName);
         
         // Démarrage du timer de jeu - exécution toutes les 100ms
-        scheduler.scheduleAtFixedRate(this::gameLoop, 0, 100, TimeUnit.MILLISECONDS);
+        this.loopFuture = scheduler.scheduleAtFixedRate(this::gameLoop, 0, 100, TimeUnit.MILLISECONDS);
     }
     
     /**
-     * Stoppe le jeu
+     * Stoppe le jeu et sauvegarde l'état du personnage.
      */
-    public void stopGame() {
+    public synchronized void stopGame() {
         if (!gameRunning) {
             return;
         }
         
         gameRunning = false;
-        logger.info("Arrêt du jeu");
+        if (loopFuture != null) {
+            loopFuture.cancel(false);
+            loopFuture = null;
+        }
+        logger.info("Arrêt du jeu pour {}", currentGame != null ? currentGame.getTrait("Name") : "inconnu");
         
         // Sauvegarde automatique synchrone pour garantir l'écriture avant la fermeture de l'application
         if (currentGame != null) {
             try {
-                currentGame.saveRandomState();
                 storageService.saveGame(currentGame);
                 logger.info("Jeu sauvegardé automatiquement: {}", currentGame.getTrait("Name"));
             } catch (Exception e) {
@@ -276,31 +303,37 @@ public class GameService {
     }
     
     /**
-     * Boucle principale du jeu (appelée périodiquement)
+     * Boucle principale du jeu (appelée périodiquement sur le thread dédié du personnage)
      */
     private void gameLoop() {
-        if (!gameRunning || currentGame == null) {
+        Game game = this.currentGame;
+        if (!gameRunning || game == null) {
             return;
         }
         
         try {
-            // Progression de la tâche actuelle en fonction de la vitesse
-            int baseTickInterval = 100; // ms, correspond à la fréquence du scheduler
-            int incrementAmount = (int) (baseTickInterval * currentGameSpeed.getMultiplier());
-            currentGame.getTaskBar().increment(incrementAmount);
-            
-            // Vérification si la tâche est terminée
-            if (currentGame.getTaskBar().isDone()) {
-                logger.debug("Barre de tâche terminée. Position: {}/{}", 
-                    currentGame.getTaskBar().getPosition(), currentGame.getTaskBar().getMax());
-                completeCurrentTask();
+            synchronized (game) {
+                if (!gameRunning) {
+                    return;
+                }
+                // Progression de la tâche actuelle en fonction de la vitesse
+                int baseTickInterval = 100; // ms, correspond à la fréquence du scheduler
+                int incrementAmount = (int) (baseTickInterval * currentGameSpeed.getMultiplier());
+                game.getTaskBar().increment(incrementAmount);
+                game.incrementElapsedTime(incrementAmount);
+                
+                // Vérification si la tâche est terminée
+                if (game.getTaskBar().isDone()) {
+                    logger.debug("Barre de tâche terminée. Position: {}/{}", 
+                        game.getTaskBar().getPosition(), game.getTaskBar().getMax());
+                    completeCurrentTask();
+                }
+                
+                // Mise à jour des autres barres de progression
+                updateProgressBars();
             }
-            
-            // Mise à jour des autres barres de progression
-            updateProgressBars();
-            
         } catch (Exception e) {
-            logger.error("Erreur critique dans la boucle de jeu", e);
+            logger.error("Erreur critique dans la boucle de jeu pour {}", game.getTrait("Name"), e);
         }
     }
     
@@ -373,7 +406,7 @@ public class GameService {
         }
         
         // Chance de trouver un objet
-        if (randomService.odds(1, 4)) {
+        if (rng().odds(1, 4)) {
             findRandomItem();
         }
     }
@@ -386,7 +419,7 @@ public class GameService {
         currentGame.addToInventory("Gold", -equipmentCost);
         
         // On choisit d'abord le slot, puis on génère l'équipement adapté
-        String slot = randomService.pick(Constants.EQUIPS);
+        String slot = rng().pick(Constants.EQUIPS);
         String newEquipment = generateEquipment(slot);
         currentGame.equipItem(slot, newEquipment);
         
@@ -421,7 +454,7 @@ public class GameService {
 
             // Bonus si l'objet a un préfixe spécial
             if (itemToSell.name().contains(" of ")) {
-                sellPrice *= (1 + randomService.random(10)) * (1 + randomService.random(gamelevel));
+                sellPrice *= (1 + rng().random(10)) * (1 + rng().random(gamelevel));
             }
 
             // Utilisation de la méthode encapsulée pour une suppression fiable
@@ -496,7 +529,7 @@ public class GameService {
                     // On est au marché, on vend l'objet.
                     var itemToSell = itemToSellOpt.get();
                     logger.debug("Au marché, vente de: {}.", itemToSell.name());
-                    createTask("Selling " + itemToSell.name(), 1000 + randomService.random(1000));
+                    createTask("Selling " + itemToSell.name(), 1000 + rng().random(1000));
                     currentGame.setTaskType("selling");
                 }
                 return; // On a une tâche de vente ou de déplacement, on s'arrête là.
@@ -558,8 +591,8 @@ public class GameService {
         // Variation du niveau du monstre
         int monsterLevel = playerLevel;
         for (int i = playerLevel; i >= 1; i--) {
-            if (randomService.odds(2, 5)) {
-                monsterLevel += randomService.randomSign();
+            if (rng().odds(2, 5)) {
+                monsterLevel += rng().randomSign();
             }
         }
         monsterLevel = Math.max(1, monsterLevel);
@@ -593,20 +626,20 @@ public class GameService {
             return "imaginary " + baseName;
         } else if (levelDifference < -5) {
             return "sickly " + baseName;
-        } else if (levelDifference < 0 && randomService.odds(1, 2)) {
+        } else if (levelDifference < 0 && rng().odds(1, 2)) {
             return "young " + baseName;
         } else if (levelDifference >= 10) {
             return "messianic " + baseName;
         } else if (levelDifference > 5) {
             return "giant " + baseName;
-        } else if (levelDifference > 0 && randomService.odds(1, 2)) {
+        } else if (levelDifference > 0 && rng().odds(1, 2)) {
             return "veteran " + baseName;
         }
         
         // Quantité si approprié
         int quantity = 1;
         if (levelDifference > 10) {
-            quantity = Math.max(1, (playerLevel + randomService.random(Math.max(monster.level(), 1))) / Math.max(monster.level(), 1));
+            quantity = Math.max(1, (playerLevel + rng().random(Math.max(monster.level(), 1))) / Math.max(monster.level(), 1));
         }
         
         return quantity > 1 ? StringUtils.indefinite(baseName, quantity) : StringUtils.indefinite(baseName, 1);
@@ -634,8 +667,8 @@ public class GameService {
         int conBonus = currentGame.getStat("CON") / 3;
         int intBonus = currentGame.getStat("INT") / 3;
         
-        currentGame.addToStat("HP Max", conBonus + 1 + randomService.random(4));
-        currentGame.addToStat("MP Max", intBonus + 1 + randomService.random(4));
+        currentGame.addToStat("HP Max", conBonus + 1 + rng().random(4));
+        currentGame.addToStat("MP Max", intBonus + 1 + rng().random(4));
         logger.debug("HP raised to {}", currentGame.getStat("HP Max"));
         logger.debug("MP raised to {}", currentGame.getStat("MP Max"));
         
@@ -659,9 +692,9 @@ public class GameService {
      */
     private void improveTwoRandomStats() {
         for (int i = 0; i < 2; i++) {
-            if (randomService.odds(1, 2)) {
+            if (rng().odds(1, 2)) {
                 // Stat aléatoire
-                String stat = randomService.pick(Constants.STATS);
+                String stat = rng().pick(Constants.STATS);
                 currentGame.addToStat(stat, 1);
                 logger.info("Stat améliorée {} à {}", stat, currentGame.getStat(stat));
             } else {
@@ -695,7 +728,7 @@ public class GameService {
             int maxSpellIndex = Math.min(wisdomLevel + playerLevel, Constants.SPELLS.size());
             
             if (maxSpellIndex > 0) {
-                String spell = randomService.pickLow(Constants.SPELLS.subList(0, maxSpellIndex));
+                String spell = rng().pickLow(Constants.SPELLS.subList(0, maxSpellIndex));
                 currentGame.addSpell(spell, "I"); // Niveau romain I
                 logger.debug("Sort appris/améliorée {} à {}", spell, currentGame.getSpellLevel(spell));
             }
@@ -706,14 +739,14 @@ public class GameService {
      * Complete une quête
      */
     private void completeQuest() {
-        currentGame.getQuestBar().reset(50 + randomService.random(100));
+        currentGame.getQuestBar().reset(50 + rng().random(100));
         
         // Récompenses aléatoires
-        int rewardType = randomService.random(4);
+        int rewardType = rng().random(4);
         switch (rewardType) {
             case 0 -> learnRandomSpell();
             case 1 -> {
-                String slot = randomService.pick(List.of("Weapon", "Shield", "Helm"));
+                String slot = rng().pick(List.of("Weapon", "Shield", "Helm"));
                 String equipment = generateEquipment(slot);
                 currentGame.equipItem(slot, equipment);
             }
@@ -735,13 +768,13 @@ public class GameService {
      * Génère une nouvelle quête
      */
     private String generateQuest() {
-        int questType = randomService.random(5);
+        int questType = rng().random(5);
         return switch (questType) {
-            case 0 -> "Exterminate the " + StringUtils.plural(randomService.pick(List.of("Goblin", "Orc", "Troll")));
+            case 0 -> "Exterminate the " + StringUtils.plural(rng().pick(List.of("Goblin", "Orc", "Troll")));
             case 1 -> "Seek the " + generateMagicalItem();
-            case 2 -> "Deliver this " + randomService.pick(Constants.BORING_ITEMS);
-            case 3 -> "Fetch me " + StringUtils.indefinite(randomService.pick(Constants.BORING_ITEMS), 1);
-            case 4 -> "Placate the " + StringUtils.plural(randomService.pick(List.of("Dragon", "Giant", "Wizard")));
+            case 2 -> "Deliver this " + rng().pick(Constants.BORING_ITEMS);
+            case 3 -> "Fetch me " + StringUtils.indefinite(rng().pick(Constants.BORING_ITEMS), 1);
+            case 4 -> "Placate the " + StringUtils.plural(rng().pick(List.of("Dragon", "Giant", "Wizard")));
             default -> "Unknown quest";
         };
     }
@@ -753,7 +786,7 @@ public class GameService {
     private void interplotCinematic() {
         logger.info("Début de la cinématique d'inter-acte.");
         var queue = currentGame.getTaskQueue();
-        int scenario = randomService.random(3);
+        int scenario = rng().random(3);
 
         switch (scenario) {
             case 0 -> {
@@ -763,12 +796,12 @@ public class GameService {
                 queue.add("task|1000|There is much to be done. You are chosen!");
             }
             case 1 -> {
-                String nemesis = nameGenerator.generateNamedMonster((Integer) currentGame.getTrait("Level") + 3);
+                String nemesis = nameGen().generateNamedMonster((Integer) currentGame.getTrait("Level") + 3);
                 queue.add("task|1000|Your quarry is in sight, but a mighty enemy bars your path!");
                 queue.add("task|4000|A desperate struggle commences with " + nemesis);
-                int s = randomService.random(3);
-                for (int i = 0; i < randomService.random(1 + currentGame.getCurrentAct() + 1); i++) {
-                    s += 1 + randomService.random(2);
+                int s = rng().random(3);
+                for (int i = 0; i < rng().random(1 + currentGame.getCurrentAct() + 1); i++) {
+                    s += 1 + rng().random(2);
                     switch (s % 3) {
                         case 0 -> queue.add("task|2000|Locked in grim combat with " + nemesis);
                         case 1 -> queue.add("task|2000|" + nemesis + " seems to have the upper hand");
@@ -779,8 +812,8 @@ public class GameService {
                 queue.add("task|2000|You awake in a friendly place, but the road awaits");
             }
             case 2 -> {
-                String impressiveGuy = nameGenerator.generateImpressiveGuy();
-                String boringItem = randomService.pick(Constants.BORING_ITEMS);
+                String impressiveGuy = nameGen().generateImpressiveGuy();
+                String boringItem = rng().pick(Constants.BORING_ITEMS);
                 queue.add("task|2000|Oh sweet relief! You've reached the kind protection of " + impressiveGuy);
                 queue.add("task|3000|There is rejoicing, and an unnerving encounter with " + impressiveGuy + " in private");
                 queue.add("task|2000|You forget your " + boringItem + " and go back to get it");
@@ -824,10 +857,10 @@ public class GameService {
      */
     private void findRandomItem() {
         String item;
-        if (randomService.odds(1, 4)) {
+        if (rng().odds(1, 4)) {
             item = generateMagicalItem();
         } else {
-            item = randomService.pick(Constants.BORING_ITEMS);
+            item = rng().pick(Constants.BORING_ITEMS);
         }
         
         currentGame.addToInventory(item, 1);
@@ -838,9 +871,9 @@ public class GameService {
      * Génère un objet magique
      */
     private String generateMagicalItem() {
-        String adjective = randomService.pick(Constants.ITEM_ATTRIB);
-        String base = randomService.pick(Constants.SPECIALS);
-        String suffix = randomService.pick(Constants.ITEM_OFS);
+        String adjective = rng().pick(Constants.ITEM_ATTRIB);
+        String base = rng().pick(Constants.SPECIALS);
+        String suffix = rng().pick(Constants.ITEM_OFS);
         
         return adjective + " " + base + " of " + suffix;
     }
@@ -861,16 +894,16 @@ public class GameService {
             sourceList = Constants.ARMORS;
         }
         
-        String baseName = randomService.pick(sourceList);
+        String baseName = rng().pick(sourceList);
         String[] parts = baseName.split("\\|");
         String name = parts[0];
         int baseLevel = parts.length > 1 ? Integer.parseInt(parts[1]) : playerLevel;
         
         // Ajout possible d'enchantements
-        if (randomService.odds(1, 3)) {
+        if (rng().odds(1, 3)) {
             // Choisir la bonne liste d'attributs (OFFENSE pour les armes, DEFENSE pour le reste).
             List<String> attribList = "Weapon".equals(slot) ? Constants.OFFENSE_ATTRIB : Constants.DEFENSE_ATTRIB;
-            String enchantment = randomService.pick(attribList).split("\\|")[0];
+            String enchantment = rng().pick(attribList).split("\\|")[0];
             
             // Gestion intelligente des préfixes/suffixes
             // Si l'enchantement commence par "of ", c'est un suffixe (ex: "of hacking")
@@ -929,13 +962,25 @@ public class GameService {
             .findFirst();
     }
     
+    private RandomService rng() {
+        return activeRandomService != null ? activeRandomService : randomService;
+    }
+
+    private NameGenerator nameGen() {
+        return activeNameGenerator != null ? activeNameGenerator : nameGenerator;
+    }
+
     /**
      * Lance un événement de jeu
      */
     private void fireGameEvent(Constants.GameEvent event) {
-        if (eventListener != null) {
-            // CompletableFuture (Java 8+) pour l'exécution asynchrone
-            CompletableFuture.runAsync(() -> eventListener.onGameEvent(event));
+        GameEventListener listener = this.eventListener;
+        if (listener != null) {
+            try {
+                listener.onGameEvent(event);
+            } catch (Exception e) {
+                logger.warn("Erreur dans le listener d'événement de jeu", e);
+            }
         }
     }
     
@@ -992,19 +1037,25 @@ public class GameService {
         return currentGameSpeed;
     }
 
+    public String getThreadName() {
+        return threadName;
+    }
+
     /**
      * Nettoie les ressources
      */
-    public void shutdown() {
+    public synchronized void shutdown() {
         stopGame();
-        scheduler.shutdown();
-        try {
-            if (!scheduler.awaitTermination(1, TimeUnit.SECONDS)) {
+        if (scheduler != null && !scheduler.isShutdown()) {
+            scheduler.shutdown();
+            try {
+                if (!scheduler.awaitTermination(1, TimeUnit.SECONDS)) {
+                    scheduler.shutdownNow();
+                }
+            } catch (InterruptedException e) {
                 scheduler.shutdownNow();
+                Thread.currentThread().interrupt();
             }
-        } catch (InterruptedException e) {
-            scheduler.shutdownNow();
-            Thread.currentThread().interrupt();
         }
     }
 

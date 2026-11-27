@@ -2,7 +2,9 @@ package com.JProgressQuest;
 
 import com.JProgressQuest.controller.MainController;
 import com.JProgressQuest.controller.RosterController;
+import com.JProgressQuest.controller.WorkspaceController;
 import com.JProgressQuest.service.GameService;
+import com.JProgressQuest.service.GameSessionManager;
 import com.JProgressQuest.service.OnlineService;
 import com.JProgressQuest.service.StorageService;
 import com.JProgressQuest.service.NameGenerator;
@@ -19,6 +21,7 @@ import org.slf4j.LoggerFactory;
 
 import java.io.IOException;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * Application principale JProgressQuest.
@@ -31,7 +34,7 @@ public class JProgressQuestApplication extends Application {
 
     // Constantes de l'application
     private static final String APP_TITLE = "JProgressQuest";
-    private static final String APP_VERSION = "1.0.2";
+    private static final String APP_VERSION = "1.0.3";
     private static final double MIN_WIDTH = 900;
     private static final double MIN_HEIGHT = 700;
 
@@ -39,6 +42,9 @@ public class JProgressQuestApplication extends Application {
     private StorageService storageService;
     private GameService gameService;
     private OnlineService onlineService;
+    private GameSessionManager sessionManager;
+    private WorkspaceController workspaceController;
+    private final AtomicBoolean cleanedUp = new AtomicBoolean(false);
 
     // Stage principal
     private Stage primaryStage;
@@ -75,10 +81,8 @@ public class JProgressQuestApplication extends Application {
             // Initialisation des services
             storageService = new StorageService();
             onlineService  = new OnlineService();
-            // Injection de dépendances pour s'assurer que tous les services partagent les mêmes instances
-            RandomService randomService = new RandomService();
-            NameGenerator nameGenerator = new NameGenerator(randomService);
-            gameService = new GameService(randomService, nameGenerator, storageService);
+            sessionManager = new GameSessionManager(storageService, onlineService);
+            gameService = sessionManager.getCharacterCreationService();
 
             logger.debug("Services initialisés avec succès");
 
@@ -99,8 +103,8 @@ public class JProgressQuestApplication extends Application {
             // Configuration de la fenêtre principale
             setupPrimaryStage(primaryStage);
 
-            // Chargement du Roster (Menu Principal) au démarrage
-            loadRosterInterface(primaryStage);
+            // Chargement de l'espace de travail multi-onglets (Roster + personnages parallèles)
+            loadWorkspaceInterface(primaryStage);
 
             // Gestion de la fermeture de l'application
             setupShutdownHandler(primaryStage);
@@ -139,6 +143,30 @@ public class JProgressQuestApplication extends Application {
 
         // Configuration pour une meilleure apparence sur les écrans haute résolution
         stage.getScene(); // Peut être null à ce stade
+    }
+
+    /**
+     * Chargement de l'espace de travail multi-onglets (Roster + sessions parallèles)
+     */
+    private void loadWorkspaceInterface(Stage stage) throws IOException {
+        FXMLLoader fxmlLoader = new FXMLLoader();
+        fxmlLoader.setLocation(getClass().getResource("/fxml/workspace-view.fxml"));
+
+        fxmlLoader.setControllerFactory(controllerClass -> {
+            if (controllerClass == WorkspaceController.class) {
+                return new WorkspaceController(sessionManager);
+            }
+            return null;
+        });
+
+        javafx.scene.Parent root = fxmlLoader.load();
+        Scene scene = new Scene(root, Math.max(MIN_WIDTH, 960), Math.max(MIN_HEIGHT, 740));
+
+        loadStylesheets(scene);
+        stage.setScene(scene);
+
+        workspaceController = fxmlLoader.getController();
+        workspaceController.setStage(stage);
     }
 
     /**
@@ -249,18 +277,7 @@ public class JProgressQuestApplication extends Application {
         // Gestionnaire pour la fermeture de la fenêtre
         stage.setOnCloseRequest(event -> {
             logger.debug("Demande de fermeture de l'application");
-
-            // Sauvegarde automatique si un jeu est en cours
-            if (gameService != null && gameService.isGameRunning()) {
-                try {
-                    gameService.stopGame();
-                    logger.info("Jeu sauvegardé avant fermeture");
-                } catch (Exception e) {
-                    logger.error("Erreur lors de la sauvegarde", e);
-                }
-            }
-
-            // Nettoyage des ressources
+            // Nettoyage des ressources (arrête et sauvegarde toutes les sessions en cours)
             cleanup();
         });
 
@@ -272,13 +289,22 @@ public class JProgressQuestApplication extends Application {
     }
 
     /**
-     * Nettoyage des ressources de l'application
+     * Nettoyage des ressources de l'application (idempotent)
      */
     private void cleanup() {
+        if (!cleanedUp.compareAndSet(false, true)) {
+            return;
+        }
         logger.debug("Nettoyage des ressources...");
 
         try {
-            // Arrêt du service de jeu
+            if (workspaceController != null) {
+                workspaceController.shutdownAll();
+            } else if (sessionManager != null) {
+                sessionManager.shutdownAll();
+            }
+
+            // Arrêt du service de jeu partagé le cas échéant
             if (gameService != null) {
                 gameService.shutdown();
             }

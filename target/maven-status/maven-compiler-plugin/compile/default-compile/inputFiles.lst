@@ -7,12 +7,14 @@
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/service/NameGenerator.java
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/util/EquipmentPriceCalculator.java
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/controller/MainController.java
+/home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/service/GameSessionManager.java
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/model/Constants.java
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/model/Game.java
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/JProgressQuestApplication.java
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/util/RandomGenerator.java
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/service/GameStorage.java
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/service/OnlineService.java
+/home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/controller/WorkspaceController.java
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/util/StringUtils.java
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/service/RandomService.java
 /home/guil/Prog/PQ/JProgressQuest/src/main/java/com/JProgressQuest/model/Character.java

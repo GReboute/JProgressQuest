@@ -3,6 +3,7 @@ package com.JProgressQuest.controller;
 import com.JProgressQuest.model.Constants;
 import com.JProgressQuest.model.Game;
 import com.JProgressQuest.service.GameService;
+import com.JProgressQuest.service.GameSessionManager;
 import com.JProgressQuest.service.OnlineService;
 import com.JProgressQuest.service.StorageService;
 import com.JProgressQuest.util.StringUtils;
@@ -21,6 +22,7 @@ import javafx.fxml.Initializable;
 import javafx.scene.Scene;
 import javafx.scene.control.*;
 import javafx.scene.control.cell.PropertyValueFactory;
+import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.GridPane;
 import javafx.stage.Stage;
 import javafx.stage.Modality;
@@ -33,6 +35,9 @@ import org.slf4j.LoggerFactory;
 import java.io.File;
 import java.io.IOException;
 import java.net.URL;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
 import java.util.Optional;
 import java.util.Map;
 import java.util.Objects;
@@ -134,9 +139,12 @@ public class MainController implements Initializable {
     // Timeline pour la mise à jour de l'interface
     private Timeline uiUpdateTimeline;
     
-    // Jeu actuel
+    // Jeu actuel et session multi-onglets
     private Game currentGame;
     private final OnlineService onlineService;
+    private GameSessionManager.GameSession session;
+    private GameSessionManager sessionManager;
+    private WorkspaceController workspaceController;
     
     /**
      * Constructeur avec injection de dépendances
@@ -152,6 +160,23 @@ public class MainController implements Initializable {
         
         // Configuration du listener d'événements de jeu
         this.gameService.setEventListener(this::handleGameEvent);
+    }
+
+    public MainController(GameSessionManager.GameSession session,
+                          GameSessionManager sessionManager,
+                          WorkspaceController workspaceController) {
+        this(
+            Objects.requireNonNull(session).getGameService(),
+            Objects.requireNonNull(sessionManager).getStorageService(),
+            sessionManager.getOnlineService()
+        );
+        this.session = session;
+        this.sessionManager = sessionManager;
+        this.workspaceController = workspaceController;
+    }
+
+    public GameSessionManager.GameSession getSession() {
+        return session;
     }
     
     /**
@@ -232,8 +257,8 @@ public class MainController implements Initializable {
         
         // Désactivation des contrôles pendant le chargement
         BooleanProperty loading = new SimpleBooleanProperty(false);
-        saveButton.disableProperty().bind(gameRunning.not().or(loading));
-        loadButton.disableProperty().bind(gameRunning.or(loading));
+        saveButton.disableProperty().bind(loading);
+        loadButton.disableProperty().bind(loading);
         newGameButton.disableProperty().bind(loading);
         rosterButton.disableProperty().bind(loading);
         
@@ -285,17 +310,132 @@ public class MainController implements Initializable {
     }
     
     /**
-     * Met à jour l'interface utilisateur
+     * Met à jour l'interface utilisateur de façon thread-safe avec un instantané du jeu.
      */
     private void updateUI() {
         if (currentGame == null) return;
-        
-        // Mise à jour en arrière-plan pour éviter de bloquer l'UI
-        Platform.runLater(() -> {
-            updateCharacterInfo();
-            updateProgressBars();
-            updateCollections();
-        });
+
+        // Synchronise l'état Play/Pause avec le GameService dédié à ce personnage
+        gameRunning.set(gameService.isGameRunning());
+
+        String name;
+        String race;
+        String charClass;
+        String level;
+        boolean online;
+        String realm;
+        Map<String, Integer> statsSnapshot;
+        ProgressBarSnapshot expSnap;
+        ProgressBarSnapshot encSnap;
+        ProgressBarSnapshot plotSnap;
+        ProgressBarSnapshot questSnap;
+        ProgressBarSnapshot taskSnap;
+        String taskText;
+        Map<String, String> equipSnapshot;
+        List<Game.InventoryItem> invSnapshot;
+        List<Game.SpellEntry> spellSnapshot;
+        List<String> questsSnapshot;
+        List<String> plotsSnapshot;
+
+        synchronized (currentGame) {
+            name = String.valueOf(currentGame.getTrait("Name"));
+            race = String.valueOf(currentGame.getTrait("Race"));
+            charClass = String.valueOf(currentGame.getTrait("Class"));
+            level = String.valueOf(currentGame.getTrait("Level"));
+            online = currentGame.isOnline();
+            realm = (online && currentGame.getOnlineInfo() != null) ? currentGame.getOnlineInfo().getRealm() : null;
+
+            statsSnapshot = new HashMap<>(currentGame.getStats());
+            expSnap = ProgressBarSnapshot.from(currentGame.getExpBar());
+            encSnap = ProgressBarSnapshot.from(currentGame.getEncumbranceBar());
+            plotSnap = ProgressBarSnapshot.from(currentGame.getPlotBar());
+            questSnap = ProgressBarSnapshot.from(currentGame.getQuestBar());
+            taskSnap = ProgressBarSnapshot.from(currentGame.getTaskBar());
+            taskText = currentGame.getCurrentTask();
+
+            equipSnapshot = new HashMap<>(currentGame.getEquipment());
+            invSnapshot = new ArrayList<>(currentGame.getInventory());
+            spellSnapshot = new ArrayList<>(currentGame.getSpells());
+            questsSnapshot = new ArrayList<>(currentGame.getQuests());
+            plotsSnapshot = new ArrayList<>(currentGame.getPlots());
+        }
+
+        characterName.setText(name);
+        characterRace.setText(race);
+        characterClass.setText(charClass);
+        characterLevel.setText(level);
+
+        if (onlineStatusBadge != null) {
+            if (online && realm != null) {
+                onlineStatusBadge.setText("[" + realm + "]");
+                onlineStatusBadge.setVisible(true);
+            } else {
+                onlineStatusBadge.setVisible(false);
+            }
+        }
+        if (onlineMenuButton != null) {
+            onlineMenuButton.setVisible(online);
+            onlineMenuButton.setManaged(online);
+        }
+        if (onlineSeparator != null) {
+            onlineSeparator.setVisible(online);
+            onlineSeparator.setManaged(online);
+        }
+
+        strStat.setText(String.valueOf(statsSnapshot.getOrDefault("STR", 0)));
+        conStat.setText(String.valueOf(statsSnapshot.getOrDefault("CON", 0)));
+        dexStat.setText(String.valueOf(statsSnapshot.getOrDefault("DEX", 0)));
+        intStat.setText(String.valueOf(statsSnapshot.getOrDefault("INT", 0)));
+        wisStat.setText(String.valueOf(statsSnapshot.getOrDefault("WIS", 0)));
+        chaStat.setText(String.valueOf(statsSnapshot.getOrDefault("CHA", 0)));
+        hpMaxStat.setText(String.valueOf(statsSnapshot.getOrDefault("HP Max", 0)));
+        mpMaxStat.setText(String.valueOf(statsSnapshot.getOrDefault("MP Max", 0)));
+
+        updateProgressBar(experienceBar, experienceLabel, expSnap, "XP needed for next level");
+        updateProgressBar(encumbranceBar, encumbranceLabel, encSnap, "cubits");
+        updateProgressBar(plotBar, plotLabel, plotSnap, "remaining");
+        updateProgressBar(questBar, questLabel, questSnap, "% complete");
+        updateProgressBar(taskBar, taskLabel, taskSnap, "% complete");
+        currentTask.set(taskText);
+
+        equipmentList.setAll(equipSnapshot.entrySet().stream()
+            .map(e -> new EquipmentEntry(e.getKey(), e.getValue()))
+            .toList());
+        inventoryList.setAll(invSnapshot.stream()
+            .map(item -> new InventoryEntry(item.name(), item.quantity()))
+            .toList());
+        spellList.setAll(spellSnapshot.stream()
+            .map(spell -> new SpellEntry(spell.name(), spell.level()))
+            .toList());
+        questsList.setAll(questsSnapshot);
+        plotsList.setAll(plotsSnapshot);
+    }
+
+    private record ProgressBarSnapshot(int position, int max, int percent, int remaining) {
+        static ProgressBarSnapshot from(Game.ProgressBarState state) {
+            if (state == null) return new ProgressBarSnapshot(0, 1, 0, 1);
+            return new ProgressBarSnapshot(state.getPosition(), state.getMax(), state.getPercent(), state.getRemaining());
+        }
+    }
+
+    /**
+     * Lie ce contrôleur à une session de jeu dédiée.
+     */
+    public void bindSession(GameSessionManager.GameSession session) {
+        this.session = session;
+        this.currentGame = session.getGame();
+        this.gameRunning.set(session.isRunning());
+        updateUI();
+        if (session.isRunning()) {
+            String threadInfo = gameService.getThreadName() != null ? " (" + gameService.getThreadName() + ")" : "";
+            gameStatus.set("En cours" + threadInfo);
+        } else {
+            gameStatus.set("Prêt pour : " + currentGame.getTrait("Name"));
+        }
+
+        if (currentGame.isOnline() && currentGame.getElapsedTime() == 0) {
+            onlineService.brag(currentGame, "s", false);
+        }
     }
 
     /**
@@ -306,7 +446,7 @@ public class MainController implements Initializable {
         updateUI();
         gameStatus.set("Prêt pour : " + game.getTrait("Name"));
 
-        if (stage != null) {
+        if (stage != null && workspaceController == null) {
             stage.setTitle("JProgressQuest - " + game.getDisplaySaveName());
         }
 
@@ -317,139 +457,37 @@ public class MainController implements Initializable {
     }
     
     /**
-     * Met à jour les informations du personnage
-     */
-    private void updateCharacterInfo() {
-        if (currentGame == null) return;
-        
-        // Mise à jour des traits
-        characterName.setText((String) currentGame.getTrait("Name"));
-        characterRace.setText((String) currentGame.getTrait("Race"));
-        characterClass.setText((String) currentGame.getTrait("Class"));
-        characterLevel.setText(currentGame.getTrait("Level").toString());
-        
-        // Mise à jour du statut en ligne
-        if (onlineStatusBadge != null) {
-            if (currentGame.isOnline() && currentGame.getOnlineInfo() != null) {
-                onlineStatusBadge.setText("[" + currentGame.getOnlineInfo().getRealm() + "]");
-                onlineStatusBadge.setVisible(true);
-            } else {
-                onlineStatusBadge.setVisible(false);
-            }
-        }
-        if (onlineMenuButton != null) {
-            onlineMenuButton.setVisible(currentGame.isOnline());
-            onlineMenuButton.setManaged(currentGame.isOnline());
-        }
-        if (onlineSeparator != null) {
-            onlineSeparator.setVisible(currentGame.isOnline());
-            onlineSeparator.setManaged(currentGame.isOnline());
-        }
-
-        // Mise à jour des statistiques
-        strStat.setText(String.valueOf(currentGame.getStat("STR")));
-        conStat.setText(String.valueOf(currentGame.getStat("CON")));
-        dexStat.setText(String.valueOf(currentGame.getStat("DEX")));
-        intStat.setText(String.valueOf(currentGame.getStat("INT")));
-        wisStat.setText(String.valueOf(currentGame.getStat("WIS")));
-        chaStat.setText(String.valueOf(currentGame.getStat("CHA")));
-        hpMaxStat.setText(String.valueOf(currentGame.getStat("HP Max")));
-        mpMaxStat.setText(String.valueOf(currentGame.getStat("MP Max")));
-    }
-    
-    /**
-     * Met à jour les barres de progression
-     */
-    private void updateProgressBars() {
-        if (currentGame == null) return;
-        
-        // Barre d'expérience
-        updateProgressBar(experienceBar, experienceLabel, currentGame.getExpBar(), 
-                         "XP needed for next level");
-        
-        // Barre d'encombrement
-        updateProgressBar(encumbranceBar, encumbranceLabel, currentGame.getEncumbranceBar(), 
-                         "cubits");
-        
-        // Barre d'intrigue
-        updateProgressBar(plotBar, plotLabel, currentGame.getPlotBar(), 
-                         "remaining");
-        
-        // Barre de quête
-        updateProgressBar(questBar, questLabel, currentGame.getQuestBar(), 
-                         "% complete");
-        
-        // Barre de tâche
-        updateProgressBar(taskBar, taskLabel, currentGame.getTaskBar(), 
-                         "% complete");
-        
-        // Mise à jour de la tâche actuelle
-        currentTask.set(currentGame.getCurrentTask());
-    }
-    
-    /**
      * Utilitaire pour mettre à jour une barre de progression
      */
-    private void updateProgressBar(ProgressBar bar, Label label, 
-                                 Game.ProgressBarState state, String unit) {
-        // Vérification de nullité pour la robustesse, au cas où les éléments FXML seraient manquants.
+    private void updateProgressBar(ProgressBar bar, Label label,
+                                 ProgressBarSnapshot state, String unit) {
         if (bar == null || label == null || state == null) {
             return;
         }
 
-        if (state.getMax() > 0) {
-            double progress = (double) state.getPosition() / state.getMax();
+        if (state.max() > 0) {
+            double progress = (double) state.position() / state.max();
             bar.setProgress(progress);
             
             // Création du template pour l'affichage
             Map<String, Object> templateData = Map.of(
-                "position", state.getPosition(),
-                "max", state.getMax(),
-                "percent", state.getPercent(),
-                "remaining", state.getRemaining(),
-                "time", StringUtils.formatTime(state.getRemaining() / 1000)
+                "position", state.position(),
+                "max", state.max(),
+                "percent", state.percent(),
+                "remaining", state.remaining(),
+                "time", StringUtils.formatTime(state.remaining() / 1000)
             );
-            
+
             String labelText = StringUtils.applyTemplate(
                 "$position/$max ($percent%)", templateData);
             label.setText(labelText);
-            
-            // Mise à jour du tooltip si présent
+
             if (bar.getTooltip() != null) {
                 String tooltipText = StringUtils.applyTemplate(
                     "$remaining " + unit + " ($time remaining)", templateData);
                 bar.getTooltip().setText(tooltipText);
             }
         }
-    }
-    
-    /**
-     * Met à jour les collections (tables et listes)
-     */
-    private void updateCollections() {
-        if (currentGame == null) return;
-        
-        // Mise à jour de l'équipement
-        equipmentList.clear();
-        currentGame.getEquipment().forEach((slot, item) -> 
-            equipmentList.add(new EquipmentEntry(slot, item))
-        );
-        
-        // Mise à jour de l'inventaire
-        inventoryList.clear();
-        currentGame.getInventory().forEach(item -> 
-            inventoryList.add(new InventoryEntry(item.name(), item.quantity()))
-        );
-        
-        // Mise à jour des sorts
-        spellList.clear();
-        currentGame.getSpells().forEach(spell -> 
-            spellList.add(new SpellEntry(spell.name(), spell.level()))
-        );
-        
-        // Mise à jour des quêtes et intrigues
-        questsList.setAll(currentGame.getQuests());
-        plotsList.setAll(currentGame.getPlots());
     }
     
     // === Event Handlers ===
@@ -464,6 +502,15 @@ public class MainController implements Initializable {
             return;
         }
         
+        if (session != null) {
+            boolean nowRunning = session.togglePlayPause();
+            gameRunning.set(nowRunning);
+            String threadInfo = gameService.getThreadName() != null ? " (" + gameService.getThreadName() + ")" : "";
+            gameStatus.set(nowRunning ? "En cours" + threadInfo : "En pause");
+            logger.info("Jeu {} : {}", currentGame.getTrait("Name"), nowRunning ? "démarré" : "mis en pause");
+            return;
+        }
+
         if (gameService.isGameRunning()) {
             gameService.stopGame();
             gameRunning.set(false);
@@ -527,25 +574,24 @@ public class MainController implements Initializable {
     }
     
     /**
-     * Gère le chargement d'un jeu
+     * Gère le chargement d'un jeu (ouvre dans un nouvel onglet parallèle sans stopper la partie actuelle)
      */
     @FXML
     private void handleLoadAction() {
-        // Affichage d'une liste des jeux sauvegardés
-        showGameSelectionDialog().ifPresent(this::loadGame);
+        showGameSelectionDialog().ifPresent(name -> {
+            if (workspaceController != null) {
+                workspaceController.openCharacter(name, true, true);
+            } else {
+                loadGame(name);
+            }
+        });
     }
     
     /**
-     * Gère la création d'un nouveau jeu
+     * Gère la création d'un nouveau jeu alors que d'autres jeux tournent déjà en parallèle
      */
     @FXML
     private void handleNewGameAction() {
-        // Arrêt du jeu actuel s'il y en a un
-        if (gameService.isGameRunning()) {
-            gameService.stopGame();
-            gameRunning.set(false);
-        }
-        
         try {
             FXMLLoader loader = new FXMLLoader(getClass().getResource("/fxml/new-character-view.fxml"));
             Stage dialogStage = new Stage();
@@ -557,17 +603,30 @@ public class MainController implements Initializable {
             dialogStage.setScene(scene);
 
             NewCharacterController controller = loader.getController();
-            controller.setGameService(gameService);
+            GameService creationService = (sessionManager != null)
+                ? sessionManager.getCharacterCreationService()
+                : gameService;
+            controller.setGameService(creationService);
             controller.setOnlineService(onlineService);
+            controller.setSessionManager(sessionManager);
             controller.setDialogStage(dialogStage);
 
             dialogStage.showAndWait();
 
             Game newGame = controller.getNewGame();
             if (newGame != null) {
-                storageService.saveGame(newGame);
-                setCurrentGame(newGame);
-                logger.info("Nouveau jeu démarré avec : {}", newGame.getTrait("Name"));
+                if (workspaceController != null) {
+                    workspaceController.createAndOpenCharacter(newGame, true);
+                    logger.info("Nouveau jeu démarré en parallèle avec : {}", newGame.getTrait("Name"));
+                } else {
+                    if (gameService.isGameRunning()) {
+                        gameService.stopGame();
+                        gameRunning.set(false);
+                    }
+                    storageService.saveGame(newGame);
+                    setCurrentGame(newGame);
+                    logger.info("Nouveau jeu démarré avec : {}", newGame.getTrait("Name"));
+                }
             }
         } catch (IOException e) {
             logger.error("Erreur lors de l'ouverture de la création de personnage", e);
@@ -590,7 +649,11 @@ public class MainController implements Initializable {
         if (selectedFile != null) {
             try {
                 Game imported = storageService.importPqwFile(selectedFile.toPath());
-                setCurrentGame(imported);
+                if (workspaceController != null) {
+                    workspaceController.createAndOpenCharacter(imported, true);
+                } else {
+                    setCurrentGame(imported);
+                }
                 showInfoAlert("Importation réussie", 
                     "Le personnage '" + imported.getTrait("Name") + "' a été importé et ajouté au roster.");
             } catch (Exception e) {
@@ -632,11 +695,16 @@ public class MainController implements Initializable {
             // Contrôle de la vitesse du jeu
             ChoiceBox<GameService.GameSpeed> gameSpeedBox = new ChoiceBox<>(FXCollections.observableArrayList(GameService.GameSpeed.values()));
             gameSpeedBox.setValue(gameService.getGameSpeed());
+            CheckBox applyAllBox = new CheckBox("Appliquer la vitesse à tous les personnages");
+            applyAllBox.setSelected(false);
 
             grid.add(new Label("Niveau de Log:"), 0, 0);
             grid.add(logLevelBox, 1, 0);
             grid.add(new Label("Vitesse du jeu:"), 0, 1);
             grid.add(gameSpeedBox, 1, 1);
+            if (sessionManager != null) {
+                grid.add(applyAllBox, 0, 2, 2, 1);
+            }
 
             dialog.getDialogPane().setContent(grid);
 
@@ -659,7 +727,11 @@ public class MainController implements Initializable {
                 }
 
                 // Appliquer la vitesse du jeu
-                gameService.setGameSpeed(settings.getValue());
+                if (sessionManager != null && applyAllBox.isSelected()) {
+                    sessionManager.setGameSpeedForAll(settings.getValue());
+                } else {
+                    gameService.setGameSpeed(settings.getValue());
+                }
             });
         } catch (ClassCastException e) {
             logger.warn("Impossible de changer le niveau de log : Logback n'est pas l'implémentation sous-jacente.");
@@ -668,11 +740,16 @@ public class MainController implements Initializable {
     }
     
     /**
-     * Gère le retour au roster (menu principal)
+     * Gère le retour au roster (bascule d'onglet sans stopper les jeux en cours)
      */
     @FXML
     private void handleBackToRosterAction() {
-        // Arrêt propre du jeu actuel
+        if (workspaceController != null) {
+            workspaceController.showRosterTab();
+            return;
+        }
+
+        // Arrêt propre du jeu actuel si utilisé hors WorkspaceController
         if (gameService.isGameRunning()) {
             gameService.stopGame();
             gameRunning.set(false);
@@ -903,58 +980,67 @@ public class MainController implements Initializable {
      */
     public void setupKeyboardShortcuts() {
         if (stage != null && stage.getScene() != null) {
-            stage.getScene().setOnKeyPressed(event -> {
-                switch (event.getCode()) {
-                    case P -> {
-                        if (!event.isControlDown()) {
-                            handlePlayPauseAction();
-                            event.consume();
-                        }
-                    }
-                    case S -> {
-                        if (event.isControlDown()) {
-                            handleSaveAction();
-                            event.consume();
-                        }
-                    }
-                    case O -> {
-                        if (event.isControlDown()) {
-                            handleLoadAction();
-                            event.consume();
-                        }
-                    }
-                    case N -> {
-                        if (event.isControlDown()) {
-                            handleNewGameAction();
-                            event.consume();
-                        }
-                    }
-                    case D -> {
-                        if (!event.isControlDown()) {
-                            showDnaPopup();
-                            event.consume();
-                        }
-                    }
-                    case B -> {
-                        if (currentGame != null && currentGame.isOnline()) {
-                            handleBragAction();
-                            event.consume();
-                        }
-                    }
-                    case M -> {
-                        if (currentGame != null && currentGame.isOnline()) {
-                            handleMottoAction();
-                            event.consume();
-                        }
-                    }
-                    case G -> {
-                        if (currentGame != null && currentGame.isOnline()) {
-                            handleGuildAction();
-                            event.consume();
-                        }
-                    }
+            stage.getScene().setOnKeyPressed(this::handleKeyEvent);
+        }
+    }
+
+    /**
+     * Traite un événement clavier destiné à ce contrôleur de jeu.
+     */
+    public void handleKeyEvent(KeyEvent event) {
+        if (event == null) return;
+        if (stage != null && stage.getScene() != null && stage.getScene().getFocusOwner() instanceof TextInputControl && !event.isControlDown()) {
+            return;
+        }
+        switch (event.getCode()) {
+            case P -> {
+                if (!event.isControlDown()) {
+                    handlePlayPauseAction();
+                    event.consume();
                 }
-            });
+            }
+            case S -> {
+                if (event.isControlDown()) {
+                    handleSaveAction();
+                    event.consume();
+                }
+            }
+            case O -> {
+                if (event.isControlDown()) {
+                    handleLoadAction();
+                    event.consume();
+                }
+            }
+            case N -> {
+                if (event.isControlDown()) {
+                    handleNewGameAction();
+                    event.consume();
+                }
+            }
+            case D -> {
+                if (!event.isControlDown()) {
+                    showDnaPopup();
+                    event.consume();
+                }
+            }
+            case B -> {
+                if (currentGame != null && currentGame.isOnline()) {
+                    handleBragAction();
+                    event.consume();
+                }
+            }
+            case M -> {
+                if (currentGame != null && currentGame.isOnline()) {
+                    handleMottoAction();
+                    event.consume();
+                }
+            }
+            case G -> {
+                if (currentGame != null && currentGame.isOnline()) {
+                    handleGuildAction();
+                    event.consume();
+                }
+            }
         }
     }
 
@@ -1046,14 +1132,20 @@ public class MainController implements Initializable {
     }
 
     /**
-     * Nettoyage des ressources lors de la fermeture
+     * Arrête uniquement le timer de rafraîchissement UI de cet onglet.
      */
-    public void cleanup() {
+    public void stopUIUpdates() {
         if (uiUpdateTimeline != null) {
             uiUpdateTimeline.stop();
         }
-        
-        if (gameService.isGameRunning()) {
+    }
+
+    /**
+     * Nettoyage des ressources lors de la fermeture
+     */
+    public void cleanup() {
+        stopUIUpdates();
+        if (workspaceController == null && gameService.isGameRunning()) {
             gameService.stopGame();
         }
     }

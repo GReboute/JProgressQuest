@@ -1,6 +1,6 @@
 jpackage \
   --name JProgressQuest \
-  --app-version 1.0.2 \
+  --app-version 1.0.3 \
   --description "Java 23 conversion of Progress Quest" \
   --vendor "GReboute" \
   --runtime-image target/jlink/jprogressquest \

@@ -1,0 +1,4 @@
+--patch-module
+com.jprogressquest=_
+--add-reads
+com.jprogressquest=ALL-UNNAMED

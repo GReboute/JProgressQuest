@@ -26,7 +26,14 @@ JProgressQuest est un "zero-player game" où vous créez un personnage RPG qui p
 - 🏆 **Quêtes procédurales** et développement d'intrigue
 - 💾 **Sauvegarde/chargement** avec gestion des sauvegardes multiples
 - 🎨 **Interface moderne** avec JavaFX et CSS personnalisé
+- 🧵 **Multithread & multi-onglets (v1.0.3)** : chargement et exécution parallèle de plusieurs personnages dans des threads séparés, et création de nouveaux héros sans interrompre les parties en cours
 - 🌓 **Support thème sombre** et options d'accessibilité
+
+### Notes de version
+
+- **v1.0.3** : Mise en place de la gestion du multithread (un thread dédié par personnage actif, onglets parallèles dans l'interface, création/chargement sans arrêt des jeux en cours).
+- **v1.0.2** : Mise en place du jeu en ligne.
+- **v1.0.1** : Modification des prix et du niveau de log.
 
 ## 🚀 Démarrage rapide
 
@@ -62,7 +69,7 @@ jpackage --type deb --runtime-image target/jlink/jprogressquest --module com.jpr
 # Ou création d'un JAR exécutable (pour votre architecture car inclu JavaFX)
 mvn clean package -Djavafx.platform=$(uname -sm | tr '[:upper:]' '[:lower:]'  | tr ' ' '-')
 
-java -jar target/com.JProgressQuest-jprogressquest-1.0.1-linux-aarch64.jar
+java -jar target/com.JProgressQuest-jprogressquest-1.0.3-linux-aarch64.jar
 ```
 
 ### Premier lancement

@@ -3,6 +3,7 @@ package com.JProgressQuest.controller;
 import com.JProgressQuest.model.Constants;
 import com.JProgressQuest.model.Game;
 import com.JProgressQuest.service.GameService;
+import com.JProgressQuest.service.GameSessionManager;
 import com.JProgressQuest.service.NameGenerator;
 import com.JProgressQuest.service.OnlineService;
 import com.JProgressQuest.util.StringUtils;
@@ -47,6 +48,7 @@ public class NewCharacterController {
     @FXML private ComboBox<String> realmComboBox;
 
     private GameService gameService;
+    private GameSessionManager sessionManager;
     private OnlineService onlineService = new OnlineService();
     private NameGenerator nameGenerator; // Pour la génération de noms aléatoires dans l'UI
     private Stage dialogStage;
@@ -73,6 +75,10 @@ public class NewCharacterController {
         if (onlineService != null) {
             this.onlineService = onlineService;
         }
+    }
+
+    public void setSessionManager(GameSessionManager sessionManager) {
+        this.sessionManager = sessionManager;
     }
 
     /**
@@ -192,6 +198,16 @@ public class NewCharacterController {
             return;
         }
 
+        final String finalName = name.trim();
+        if (sessionManager != null && sessionManager.hasSession(finalName)) {
+            Alert alert = new Alert(Alert.AlertType.WARNING);
+            alert.setTitle("Personnage déjà actif");
+            alert.setHeaderText(null);
+            alert.setContentText("Un personnage nommé '" + finalName + "' est déjà ouvert et actif. Veuillez choisir un autre nom.");
+            alert.showAndWait();
+            return;
+        }
+
         // Si le mode multijoueur est sélectionné, on contacte le serveur en ligne
         if (multiplayerRadio != null && multiplayerRadio.isSelected()) {
             createButton.setDisable(true);
@@ -200,11 +216,11 @@ public class NewCharacterController {
                     ? realmComboBox.getValue()
                     : Constants.DEFAULT_REALM;
 
-            onlineService.createCharacter(name, realm).thenAccept(result -> Platform.runLater(() -> {
+            onlineService.createCharacter(finalName, realm).thenAccept(result -> Platform.runLater(() -> {
                 if (result.success()) {
-                    newGame = gameService.createNewCharacter(name, race, characterClass);
+                    newGame = gameService.createNewCharacter(finalName, race, characterClass);
                     newGame.setOnlineInfo(result.onlineInfo());
-                    logger.info("Personnage multijoueur créé : {} [{}] (Race: {}, Classe: {})", name, realm, race, characterClass);
+                    logger.info("Personnage multijoueur créé : {} [{}] (Race: {}, Classe: {})", finalName, realm, race, characterClass);
                     if (dialogStage != null) {
                         dialogStage.close();
                     }
@@ -222,8 +238,8 @@ public class NewCharacterController {
         }
 
         // Mode solo classique
-        newGame = gameService.createNewCharacter(name, race, characterClass);
-        logger.info("Personnage créé : {} (Race: {}, Classe: {})", name, race, characterClass);
+        newGame = gameService.createNewCharacter(finalName, race, characterClass);
+        logger.info("Personnage créé : {} (Race: {}, Classe: {})", finalName, race, characterClass);
 
         if (dialogStage != null) {
             dialogStage.close();

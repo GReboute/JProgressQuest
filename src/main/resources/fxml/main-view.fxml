@@ -240,7 +240,7 @@
                   <Label style="-fx-text-fill: #bdc3c7;" text="Statut:" />
                   <Label fx:id="gameStatusLabel" style="-fx-text-fill: #ecf0f1;" text="Prêt" />
                   <Region HBox.hgrow="ALWAYS" />
-                  <Label style="-fx-text-fill: #bdc3c7; -fx-font-size: 10px;" text="JProgressQuest v1.0 - Java 23 + JavaFX" />
+                  <Label style="-fx-text-fill: #bdc3c7; -fx-font-size: 10px;" text="JProgressQuest v1.0.3 - Java 23 + JavaFX" />
                </children>
             </HBox>
          </children>

@@ -186,14 +186,15 @@ public class Game {
         inventory.add(new InventoryItem("Gold", 100));
         
         // Initialisation des barres de progression
-        expBar.setMax(100);
+        expBar.setMax(Constants.getLevelUpTime(1));
         plotBar.setMax(3600); // 1 heure
         questBar.setMax(50);
         taskBar.setMax(2000);
         encumbranceBar.setMax(20);
         
-        // Initialisation du service aléatoire
-        randomService = new RandomService();
+        // Initialisation du service aléatoire avec une graine unique même en création parallèle
+        long uniqueSeed = Instant.now().toEpochMilli() ^ System.nanoTime() ^ java.util.concurrent.ThreadLocalRandom.current().nextLong();
+        randomService = new RandomService(uniqueSeed);
         randomSeed = randomService.getState();
         
         // Métadonnées
@@ -318,8 +319,8 @@ public class Game {
         public int getMax() { return max; }
         
         public void setMax(int max) {
-            if (max < 1) {
-                throw new IllegalArgumentException("Max doit être positif");
+            if (max < 0) {
+                throw new IllegalArgumentException("Max ne peut pas être négatif");
             }
             this.max = max;
             updateDerivedValues();
@@ -378,7 +379,6 @@ public class Game {
             this.realm = realm;
             this.host = host;
             this.passkey = passkey;
-            this.setisonline();
         }
         
         // Getters et setters standards
@@ -388,18 +388,86 @@ public class Game {
         public void setHost(String host) { this.host = host; }
         public int getPasskey() { return passkey; }
         public void setPasskey(int passkey) { this.passkey = passkey; }
-        @Override
-        public void setisonline() {
-            this.isonline = true;
-        }        
     }
     
     public boolean isOnline() {
-        return this.isonline;
+        return this.isonline || this.onlineInfo != null;
     }
 
-    public void setisonline() {
-        this.isonline = false;
+    public void setIsonline(boolean isonline) {
+        this.isonline = isonline;
+    }
+
+    public OnlineInfo getOnlineInfo() {
+        return onlineInfo;
+    }
+
+    public void setOnlineInfo(OnlineInfo onlineInfo) {
+        this.onlineInfo = onlineInfo;
+        this.isonline = (onlineInfo != null);
+    }
+
+    public String getGuild() {
+        return guild;
+    }
+
+    public void setGuild(String guild) {
+        this.guild = guild;
+    }
+
+    public String getMotto() {
+        return motto;
+    }
+
+    public void setMotto(String motto) {
+        this.motto = motto;
+    }
+
+    @JsonIgnore
+    public String getDisplaySaveName() {
+        String name = saveName != null ? saveName : String.valueOf(traits.getOrDefault("Name", "Unknown"));
+        if (isOnline() && onlineInfo != null && onlineInfo.getRealm() != null && !onlineInfo.getRealm().isEmpty()) {
+            return name + " [" + onlineInfo.getRealm() + "]";
+        }
+        return name;
+    }
+
+    public long getElapsedTime() {
+        return elapsedTime;
+    }
+
+    public void setElapsedTime(long elapsedTime) {
+        this.elapsedTime = elapsedTime;
+    }
+
+    public void incrementElapsedTime(long deltaMs) {
+        this.elapsedTime += deltaMs;
+    }
+
+    public String getBestStat() {
+        if (bestStat == null || bestStat.isEmpty()) {
+            updateBestStat();
+        }
+        return bestStat;
+    }
+
+    public void setBestStat(String bestStat) {
+        this.bestStat = bestStat;
+    }
+
+    public void updateBestStat() {
+        String topStat = "STR";
+        int topValue = Integer.MIN_VALUE;
+        for (String stat : Constants.PRIME_STATS) {
+            int val = getStat(stat);
+            if (val > topValue) {
+                topValue = val;
+                topStat = stat;
+            }
+        }
+        if (topValue != Integer.MIN_VALUE) {
+            this.bestStat = topStat + " " + topValue;
+        }
     }
     
     // Méthodes utilitaires pour manipuler les données
